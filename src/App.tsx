@@ -17,6 +17,7 @@ import type {
 import { createStarterDatabase } from "./data/starterData";
 import { mainNavigation } from "./data/navigation";
 import { createBlankEntry, normalizeEntry, slugify } from "./utils/entries";
+import { announceLocalEntryChanges } from "./utils/gameChanges";
 import { createBlankBestiaryCreature, normalizeBestiaryCategoryArtVault, normalizeBestiaryCreature } from "./utils/bestiary";
 import {
   DATABASE_KEY,
@@ -55,6 +56,8 @@ import { Dashboard } from "./components/Dashboard";
 import { DriveAwareImage } from "./components/DriveAwareImage";
 import { EntryGrid } from "./components/EntryGrid";
 import { EntryModal } from "./components/EntryModal";
+import { GameChangesPage } from "./components/GameChangesPage";
+import { GameChangesProvider } from "./components/GameChangesProvider";
 import { FavoritesPage } from "./components/FavoritesPage";
 import { HubPage } from "./components/HubPage";
 import { Icon } from "./components/Icon";
@@ -105,7 +108,7 @@ import {
   saveRemoteAppSettings,
   saveUserDraft
 } from "./utils/cloudSync";
-import { isDesktopBrowserAuthRequest } from "./utils/desktopShell";
+import { isDesktopBrowserAuthRequest, signOutOfDesktopHost } from "./utils/desktopShell";
 import { isFavorite as favoriteIncludes, loadFavorites, saveFavorites, toggleFavorite } from "./utils/favorites";
 import { listenForLauncherProgressRequests, listenForLauncherSession } from "./utils/launcherBridge";
 import {
@@ -534,6 +537,8 @@ export default function App() {
     databaseRef.current = next;
     setLocalDatabase(next);
     if (options.source === "remote") return;
+    // Lets the Game Changes prompt notice a linked entry's icon, name or description being saved here.
+    announceLocalEntryChanges(previous, next);
     if (canWriteTeamDatabase && currentUser && !remoteDisabled && !readOnly) {
       const pending = savePendingTeamChange(next);
       pendingTeamChangeHashRef.current = pending.hash;
@@ -2924,6 +2929,8 @@ export default function App() {
   const signOut = () => {
     clearAppSessionUiState();
     void endAppSession();
+    // Desktop app: also forget the session the STL Launcher handed over, so it is not restored.
+    void signOutOfDesktopHost();
     clearGoogleAccount();
     disableGoogleAutoSelect();
     setAppSessionStatus("signedOut");
@@ -3102,6 +3109,11 @@ export default function App() {
           }
         }}
       />
+      <GameChangesProvider
+        enabled={!remoteDisabled && !readOnly && appSessionReady}
+        currentUser={currentUser}
+        onOpenPage={() => navigate("gameChanges")}
+      >
       <div className={`app-shell flex min-h-screen ${workspaceFocusMode ? "workspace-focus-mode" : ""} ${activeView === "combat" ? "combat-focus-mode" : ""}`}>
         {!assignmentShareMode && workspaceFocusMode && !focusSidebarOpen && (
           <button
@@ -3435,6 +3447,10 @@ export default function App() {
                 />
               )}
 
+              {activeView === "gameChanges" && (
+                <GameChangesPage entries={visibleEntries} onOpenEntry={openEntry} />
+              )}
+
               {activeView === "combat" && (
                 <Suspense fallback={<div className="p-8 text-sm text-[var(--muted-ink)]">Opening Combat...</div>}>
                   <CombatPage
@@ -3502,7 +3518,7 @@ export default function App() {
                 />
               )}
 
-              {!["dashboard", "storyJourney", "story", "spriteAnimator", "search", "timeline", "secrets", "settings", "bestiary", "world", "food", "ingredients", "recipes", "artVault", "artDirection", "developmentBoard", "roadmap", "combat"].includes(activeView) && (
+              {!["dashboard", "storyJourney", "story", "spriteAnimator", "search", "timeline", "secrets", "settings", "bestiary", "world", "food", "ingredients", "recipes", "artVault", "artDirection", "developmentBoard", "roadmap", "combat", "gameChanges"].includes(activeView) && (
                 <HubPage
                   view={activeConfig}
                   entries={viewEntries}
@@ -3607,6 +3623,7 @@ export default function App() {
           />
         )}
       </div>
+      </GameChangesProvider>
       </RealtimeCollaborationContext.Provider>
       </LoreKeywordProvider>
       <WorkshopModeBadge />

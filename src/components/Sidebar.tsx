@@ -4,6 +4,7 @@ import type { ActiveView, GoogleAccountUser, LoreDatabase, ViewConfig } from "..
 import { mainNavigation } from "../data/navigation";
 import type { RealtimeUserSummary } from "../utils/realtimeCollaboration";
 import { DriveAwareImage } from "./DriveAwareImage";
+import { useGameChanges } from "./GameChangesProvider";
 import { Icon } from "./Icon";
 
 interface SidebarProps {
@@ -74,8 +75,15 @@ export function Sidebar({
   liveStatus = "initial"
 }: SidebarProps) {
   const hiddenViewSet = useMemo(() => new Set(hiddenViewIds), [hiddenViewIds]);
+  const gameChanges = useGameChanges();
+  // Admins decide on game changes, so they get a count of the ones waiting on them.
+  const gameChangesWaiting = gameChanges.available && gameChanges.viewer.isAdmin ? gameChanges.waitingCount : 0;
+  const countFor = (item: ViewConfig) =>
+    item.id === "gameChanges" ? gameChangesWaiting || undefined : countForItem(item, database);
   const navigation = mainNavigation.filter((item) => {
     if (!canAccessSettings && item.id === "settings") return false;
+    // Game Changes only exists where it may talk to the team server and the person may send changes.
+    if (item.id === "gameChanges" && !gameChanges.available) return false;
     if (readOnly && item.id === "artVault") return false;
     if (!canAccessSettings && hiddenViewSet.has(item.id)) return false;
     return true;
@@ -377,7 +385,7 @@ export function Sidebar({
                           activeView={activeView}
                           collapsed={collapsed}
                           editing={editingSidebar}
-                          count={countForItem(item, database)}
+                          count={countFor(item)}
                           onTooltipShow={showCollapsedTooltip}
                           onTooltipMove={moveCollapsedTooltip}
                           onTooltipHide={hideCollapsedTooltip}
@@ -416,7 +424,7 @@ export function Sidebar({
               activeView={activeView}
               collapsed={collapsed}
               editing={editingSidebar}
-              count={countForItem(item, database)}
+              count={countFor(item)}
               onTooltipShow={showCollapsedTooltip}
               onTooltipMove={moveCollapsedTooltip}
               onTooltipHide={hideCollapsedTooltip}
@@ -748,6 +756,7 @@ function SidebarNavItem({
   onDrop: (event: DragEvent<HTMLElement>) => void;
 }) {
   const active = activeView === item.id;
+  const waitingBadge = item.id === "gameChanges" && typeof count === "number" && count > 0;
   const className = `group flex w-full items-center gap-3 rounded px-3 py-2.5 text-left text-sm transition ${
     active
       ? "bg-white/20 text-white shadow-glow"
@@ -793,12 +802,20 @@ function SidebarNavItem({
       onMouseMove={onTooltipMove}
       onMouseLeave={onTooltipHide}
     >
-      <Icon name={item.icon} className="h-5 w-5 shrink-0" />
+      <span className="relative shrink-0">
+        <Icon name={item.icon} className="h-5 w-5" />
+        {collapsed && waitingBadge && <span className="sidebar-nav-waiting-dot" aria-hidden="true" />}
+      </span>
       {!collapsed && (
         <>
           <span className="min-w-0 flex-1 truncate">{item.label}</span>
           {typeof count === "number" && (
-            <span className="rounded border border-white/20 bg-black/20 px-2 py-0.5 text-xs text-amber-50/80">
+            <span
+              className={waitingBadge
+                ? "sidebar-nav-waiting-count"
+                : "rounded border border-white/20 bg-black/20 px-2 py-0.5 text-xs text-amber-50/80"}
+              title={waitingBadge ? `${count} waiting for your approval` : undefined}
+            >
               {count}
             </span>
           )}

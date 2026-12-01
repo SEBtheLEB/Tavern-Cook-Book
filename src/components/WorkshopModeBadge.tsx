@@ -1,6 +1,6 @@
 import { workshopMode } from "../utils/workshopRuntime";
 
-// Shown only inside STL Workshop. Standalone, Vercel and Tauri builds render nothing.
+// Shown only inside STL Workshop. Standalone, Vercel, Tauri and desktop app windows render nothing.
 export function WorkshopModeBadge() {
   if (workshopMode === "standalone") return null;
   const live = workshopMode === "live";

@@ -119,8 +119,8 @@ export function RealtimeRoomBridge({
             user: {
               name: currentUser.name,
               email: currentUser.email,
-              picture: currentUser.picture,
-              role: currentUser.role
+              // No role here: the server resolves it from the team settings.
+              picture: currentUser.picture
             }
           })
         });

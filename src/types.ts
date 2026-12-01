@@ -48,6 +48,7 @@ export type ActiveView =
   | "artDirection"
   | "developmentBoard"
   | "roadmap"
+  | "gameChanges"
   | "marketing"
   | "archive"
   | "settings"
@@ -471,6 +472,15 @@ export interface BestiaryCreature {
   updatedAt: string;
 }
 
+// Links a Cook Book entry to something in the game project's published catalogue
+// (stl.change-source/1). `project` is the change source's name for the game project.
+export interface GameLink {
+  project: string;
+  kind: string;
+  id: string;
+  label?: string;
+}
+
 export interface LoreEntry {
   id: string;
   title: string;
@@ -497,6 +507,7 @@ export interface LoreEntry {
   characterRelationships: CharacterRelationship[];
   driveFolderId: string;
   driveFolderLink: string;
+  gameLink?: GameLink;
   createdAt: string;
   updatedAt: string;
 }

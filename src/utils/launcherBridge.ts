@@ -1,5 +1,5 @@
 import type { AccessRole, GoogleAccountUser } from "../types";
-import { decodeGoogleCredential, saveGoogleAccount, saveGoogleCredential } from "./accessControl";
+import { clearGoogleCredential, decodeGoogleCredential, loadGoogleCredential, saveGoogleAccount, saveGoogleCredential } from "./accessControl";
 import {
   COOKBOOK_APP_ID,
   WORKSHOP_PROGRESS_TYPE,
@@ -10,7 +10,7 @@ import {
   validateProgressRequest,
   type LauncherSession
 } from "./launcherProtocol";
-import { workshopHost } from "./workshopRuntime";
+import { desktopHost, workshopHost } from "./workshopRuntime";
 
 interface LauncherProgressPayload {
   percent: number;
@@ -77,10 +77,22 @@ export function listenForLauncherSession(onSession: (user: GoogleAccountUser) =>
   // STL Workshop's desktop host hands the session over through its preload bridge instead of postMessage.
   const stopHostSession = workshopHost?.onSession(accept);
   if (workshopHost) void workshopHost.requestSession().then(accept).catch(() => {});
+  // The desktop app hands over the session the STL Launcher's sign-on created, through the same
+  // validation. Its cookie is already in this window's session; the payload only names the user.
+  const acceptFromDesktop = (data: unknown) => {
+    const result = validateLauncherSessionPayload(data);
+    // The Launcher's session is a cookie for one member. A Google credential another account left in
+    // this window would be sent with every request instead, so it is dropped first.
+    if (result.ok && result.value.user && !result.value.googleCredential) dropCredentialOfAnotherAccount(result.value.user.email);
+    accept(data);
+  };
+  const stopDesktopSession = desktopHost?.onSession(acceptFromDesktop);
+  if (desktopHost) void desktopHost.requestSession().then(acceptFromDesktop).catch(() => {});
   requestLauncherSession();
   return () => {
     window.removeEventListener("message", handler);
     stopHostSession?.();
+    stopDesktopSession?.();
   };
 }
 
@@ -112,6 +124,11 @@ function normalizeLauncherUser(session: LauncherSession): GoogleAccountUser | nu
     picture: String(credentialUser?.picture || user?.picture || ""),
     role: launcherRole
   };
+}
+
+function dropCredentialOfAnotherAccount(email: string) {
+  const stored = loadGoogleCredential();
+  if (stored && decodeLauncherCredential(stored)?.email !== email) clearGoogleCredential();
 }
 
 function decodeLauncherCredential(credential: string) {

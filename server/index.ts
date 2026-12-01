@@ -1,46 +1,54 @@
 import "dotenv/config";
 import express from "express";
-import { getAssistantHealth, handleAssistantRequest } from "./assistantBackend.js";
+import { getAssistantHealth } from "./assistantBackend.js";
+import { handleChangesApiRequest } from "./changesBackend.js";
+import { corsHeaders } from "./cors.js";
 import { handleDriveListRequest } from "./driveListBackend.js";
+import { handleGuardedAssistantRequest, handleGuardedStoryScribeRequest } from "./scribeAccess.js";
+import { handleSessionRequest } from "./sessionBackend.js";
 import { getSyncHealth, handleSyncRequest } from "./syncBackend.js";
-import { getStoryScribeHealth, handleStoryScribeRequest } from "./storyScribeBackend.js";
+import { getStoryScribeHealth } from "./storyScribeBackend.js";
 import { getSpeechifyHealth, handleSpeechifyPost, listSpeechifyVoices } from "./speechifyBackend.js";
-import { clearSessionCookie, createSessionCookie, isSessionConfigured, readSession, verifyGoogleIdToken } from "./authSession.js";
 
 const app = express();
 const port = Number(process.env.PORT || 5174);
 
 app.use(express.json({ limit: "25mb" }));
 
-app.get("/api/session", (request, response) => {
-  if (!isSessionConfigured()) {
-    response.status(503).json({ ok: false, error: "Secure Cookbook sessions are not configured." });
+// The same exact-origin CORS rule the Vercel functions use for the cross-origin endpoints.
+app.use(["/api/sync", "/api/changes"], (request, response, next) => {
+  Object.entries(corsHeaders(String(request.headers.origin || ""))).forEach(([name, value]) => response.setHeader(name, value));
+  if (request.method === "OPTIONS") {
+    response.status(204).end();
     return;
   }
-  const session = readSession(request.headers);
-  if (!session) {
-    response.status(401).json({ ok: false, error: "Secure Cookbook session is unavailable." });
-    return;
-  }
-  response.setHeader("Set-Cookie", createSessionCookie(session.email));
-  response.json({ ok: true, email: session.email });
+  next();
 });
 
-app.post("/api/session", async (request, response) => {
-  const authorization = String(request.headers.authorization || "");
-  const credential = authorization.match(/^Bearer\s+(.+)$/i)?.[1]?.trim() || "";
-  const identity = await verifyGoogleIdToken(credential);
-  if (!identity.ok) {
-    response.status(identity.status).json({ ok: false, error: identity.error });
-    return;
-  }
-  response.setHeader("Set-Cookie", createSessionCookie(identity.email));
-  response.json({ ok: true, email: identity.email });
+app.all("/api/session", async (request, response) => {
+  const result = await handleSessionRequest({
+    method: request.method,
+    url: request.originalUrl,
+    headers: request.headers,
+    body: request.method === "POST" ? request.body || {} : {},
+    remoteAddress: request.socket.remoteAddress || ""
+  });
+  if (result.setCookie) response.setHeader("Set-Cookie", result.setCookie);
+  response.setHeader("Cache-Control", "private, no-store");
+  response.status(result.status).json(result.body);
 });
 
-app.delete("/api/session", (_request, response) => {
-  response.setHeader("Set-Cookie", clearSessionCookie());
-  response.json({ ok: true });
+// The desktop token exchange under an address with no query string (see api/workshop-session.ts).
+app.post("/api/workshop-session", async (request, response) => {
+  const result = await handleSessionRequest({
+    method: "POST",
+    url: "/api/session?mode=desktop",
+    headers: request.headers,
+    body: {},
+    remoteAddress: request.socket.remoteAddress || ""
+  });
+  response.setHeader("Cache-Control", "private, no-store");
+  response.status(result.status).json(result.body);
 });
 
 app.get("/api/health", (_request, response) => {
@@ -48,7 +56,7 @@ app.get("/api/health", (_request, response) => {
 });
 
 app.post("/api/assistant", async (request, response) => {
-  const result = await handleAssistantRequest(request.body || {});
+  const result = await handleGuardedAssistantRequest(request.headers, request.body || {});
   response.status(result.status).json(result.body);
 });
 
@@ -57,7 +65,7 @@ app.get("/api/story-scribe", (_request, response) => {
 });
 
 app.post("/api/story-scribe", async (request, response) => {
-  const result = await handleStoryScribeRequest(request.body || {});
+  const result = await handleGuardedStoryScribeRequest(request.headers, request.body || {});
   response.status(result.status).json(result.body);
 });
 
@@ -97,6 +105,23 @@ app.post("/api/sync", async (request, response) => {
 
 app.get("/api/sync-health", (_request, response) => {
   response.json(getSyncHealth());
+});
+
+app.all("/api/changes", async (request, response) => {
+  const result = await handleChangesApiRequest({
+    method: request.method,
+    url: request.originalUrl,
+    headers: request.headers,
+    body: request.method === "POST" ? request.body || {} : {}
+  });
+  if (result.raw) {
+    // `action=blob`: the stored file itself, not JSON.
+    response.status(result.status).set(result.headers || {});
+    response.end(result.status === 304 ? undefined : result.raw);
+    return;
+  }
+  response.setHeader("Cache-Control", "private, no-store");
+  response.status(result.status).json(result.body);
 });
 
 app.get("/api/drive-list", async (request, response) => {

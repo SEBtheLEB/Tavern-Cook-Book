@@ -26,7 +26,7 @@
     "Levels": [],
     "UI": ["index.html", "src"],
     "Audio": [],
-    "Scripts": ["server", "api", "scripts", "tests"],
+    "Scripts": ["server", "api", "desktop", "scripts", "tests"],
     "Settings": ["package.json", "vite.config.mjs", "tsconfig.json", "tailwind.config.js", "postcss.config.js", "src-tauri/tauri.conf.json"]
   },
   "editor": {
@@ -34,6 +34,7 @@
       "version": 1,
       "id": "tavern-cook-book",
       "title": "Tavern Cook Book",
+      "icon": "book",
       "framework": "vite",
       "repository": "https://github.com/SEBtheLEB/Tavern-Cook-Book",
       "scripts": {
@@ -47,7 +48,8 @@
           "label": "Workshop Offline Preview",
           "action": "Workshop Preview",
           "port": 5181,
-          "api": ["/api"]
+          "api": ["/api"],
+          "roles": ["admin", "editor", "freelancer", "viewer"]
         },
         "live": {
           "label": "Connected Live Preview",
@@ -55,6 +57,7 @@
           "port": 5182,
           "api": ["/api"],
           "backend": "https://the-tavern-cook-book.vercel.app",
+          "notice": "It shows and edits the current team data: characters, story, art metadata, assignments, permissions and Google Drive links. Changes made there are saved for the whole team.",
           "signIn": {
             "url": "https://the-tavern-cook-book.vercel.app/?desktopAuth=1",
             "returnParam": "desktopReturn",
@@ -71,6 +74,9 @@
       },
       "snapshot": {
         "maxBytes": 67108864
+      },
+      "build": {
+        "forbiddenEnv": ["TAVERN_SESSION_SECRET", "TAVERN_SUPABASE_ACCESS_TOKEN", "TAVERN_SUPABASE_SECRET_KEY", "TAVERN_SUPABASE_SERVICE_ROLE_KEY", "TAVERN_SYNC_GITHUB_TOKEN"]
       }
     }
   }

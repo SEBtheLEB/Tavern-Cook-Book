@@ -74,7 +74,7 @@ export function SettingsPage({
     ? appSyncSettings.visibility.hiddenByMemberEmail[selectedVisibilityEmail]
     : undefined;
   const selectedHiddenTabs = selectedVisibilityUser?.role === "freelancer"
-    ? selectedCustomHidden || getHideableNavigationTabs().filter((viewId) => viewId !== "artVault")
+    ? selectedCustomHidden || getHideableNavigationTabs().filter((viewId) => getFreelancerLockedTabs().includes(viewId))
     : selectedCustomHidden || appSyncSettings.visibility.hiddenForMembers;
   const selectedHasCustomVisibility = Boolean(selectedVisibilityEmail && selectedCustomHidden);
   const selectedFreelancerVisibility = selectedVisibilityUser?.role === "freelancer";

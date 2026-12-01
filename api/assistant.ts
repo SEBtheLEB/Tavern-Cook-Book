@@ -1,5 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { getAssistantHealth, handleAssistantRequest } from "../server/assistantBackend.js";
+import { getAssistantHealth } from "../server/assistantBackend.js";
+import { readJsonBody, sendJson } from "../server/httpIo.js";
+import { handleGuardedAssistantRequest } from "../server/scribeAccess.js";
 
 export default async function handler(request: IncomingMessage, response: ServerResponse) {
   if (request.method === "GET") {
@@ -20,27 +22,7 @@ export default async function handler(request: IncomingMessage, response: Server
     return;
   }
 
-  const result = await handleAssistantRequest(body as Parameters<typeof handleAssistantRequest>[0]);
+  // Signed-in team members who may edit only; checked before anything reaches OpenAI.
+  const result = await handleGuardedAssistantRequest(request.headers, body);
   sendJson(response, result.status, result.body);
-}
-
-function sendJson(response: ServerResponse, status: number, body: unknown) {
-  response.statusCode = status;
-  response.setHeader("Content-Type", "application/json");
-  response.end(JSON.stringify(body));
-}
-
-async function readJsonBody(request: IncomingMessage) {
-  const requestWithBody = request as IncomingMessage & { body?: unknown };
-  if (requestWithBody.body && typeof requestWithBody.body === "object") {
-    return requestWithBody.body;
-  }
-
-  const chunks: Buffer[] = [];
-  for await (const chunk of request) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-  }
-
-  if (!chunks.length) return {};
-  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }

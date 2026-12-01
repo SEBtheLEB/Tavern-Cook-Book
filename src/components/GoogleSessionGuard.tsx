@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { GoogleAccountUser } from "../types";
 import { renderGoogleSignInButton } from "../utils/accessControl";
-import { listenForDesktopAuthCredential, openDesktopSignInInSystemBrowser } from "../utils/desktopShell";
-import { workshopSignInAvailable } from "../utils/workshopRuntime";
+import { hostBrowserSignInAvailable, listenForDesktopAuthCredential, openDesktopSignInInSystemBrowser } from "../utils/desktopShell";
 import { Icon } from "./Icon";
 
 interface GoogleSessionGuardProps {
@@ -15,8 +14,8 @@ export function GoogleSessionGuard({ currentUser, open, onCredential }: GoogleSe
   const buttonRef = useRef<HTMLDivElement | null>(null);
   const [message, setMessage] = useState("");
   const [working, setWorking] = useState(false);
-  // STL Workshop's Launch Live Cookbook preview reconnects through the system browser, like its sign-in page.
-  const browserReconnect = workshopSignInAvailable();
+  // STL Workshop's Launch Live Cookbook preview and the desktop app reconnect through the system browser, like their sign-in page.
+  const browserReconnect = hostBrowserSignInAvailable();
 
   useEffect(() => {
     if (!open || !browserReconnect) return;

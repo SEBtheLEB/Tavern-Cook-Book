@@ -13142,6 +13142,24 @@ button,
   color: rgba(255, 244, 214, 0.68);
 }
 
+/* Desktop app: an STL Launcher account is waiting to be linked (docs/desktop-app.md). */
+.access-launcher-link {
+  margin-top: 0.75rem;
+  border: 1px solid rgba(161, 104, 32, 0.26);
+  border-radius: 12px;
+  padding: 0.65rem 0.8rem;
+  color: #5a3a14;
+  background: rgba(255, 245, 216, 0.6);
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+.theme-dream .access-launcher-link {
+  border-color: rgba(238, 195, 116, 0.28);
+  color: #ffe9b8;
+  background: rgba(255, 213, 128, 0.07);
+}
+
 .access-client-setup {
   display: grid;
   gap: 0.85rem;
@@ -32279,4 +32297,722 @@ body > .picker-dialog-bg {
 .stl-workshop-badge.is-offline .stl-workshop-badge-dot {
   background: var(--gold);
   box-shadow: 0 0 0 3px rgba(201, 139, 47, 0.22);
+}
+
+/* Game Changes: changes sent from the Cook Book to the game (GameChangesPage, GameLinkControl, GameChangesProvider). */
+:where(.game-link-control, .game-changes-page, .game-change-prompt) :where(.button-frame, .tab-frame, .danger-button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-height: 34px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+:where(.game-link-control, .game-changes-page, .game-change-prompt) :where(button:disabled, .is-busy) {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.sidebar-nav-waiting-count {
+  display: grid;
+  min-width: 22px;
+  height: 22px;
+  place-items: center;
+  border: 1px solid rgba(255, 227, 155, 0.65);
+  border-radius: 8px;
+  padding-inline: 6px;
+  color: #3c2105;
+  background: linear-gradient(180deg, #ffe7a3, #d7a44a);
+  font-size: 0.72rem;
+  font-weight: 900;
+  line-height: 1;
+}
+
+.sidebar-nav-waiting-dot {
+  position: absolute;
+  top: -3px;
+  right: -4px;
+  width: 9px;
+  height: 9px;
+  border: 1px solid rgba(60, 33, 5, 0.6);
+  border-radius: 50%;
+  background: #ffd676;
+}
+
+.game-link-control {
+  display: grid;
+  gap: 10px;
+}
+
+.game-link-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.game-link-heading svg {
+  color: color-mix(in srgb, var(--gold) 78%, var(--muted-ink));
+}
+
+.game-link-heading h3 {
+  margin: 0;
+}
+
+.game-link-row,
+.game-link-suggestion {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.game-link-suggestion {
+  flex-wrap: wrap;
+  border: 1px dashed color-mix(in srgb, var(--gold) 55%, var(--card-border));
+  border-radius: 12px;
+  padding: 8px 10px;
+  background: color-mix(in srgb, var(--gold) 9%, transparent);
+  font-size: 0.9rem;
+}
+
+.game-link-suggestion > span:not(.game-item-icon) {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+.game-link-row-text {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.game-link-row-text strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.game-link-row-text span,
+.game-link-empty,
+.game-link-note,
+.game-link-control .game-link-note {
+  margin: 0;
+  color: var(--muted-ink);
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+.game-item-icon,
+.game-change-image {
+  display: grid;
+  flex: 0 0 auto;
+  width: 52px;
+  height: 52px;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--gold) 34%, var(--card-border));
+  border-radius: 10px;
+  background:
+    repeating-conic-gradient(color-mix(in srgb, var(--app-ink) 7%, transparent) 0% 25%, transparent 0% 50%) 50% / 14px 14px,
+    var(--field-bg);
+  color: var(--muted-ink);
+}
+
+.game-item-icon.is-small {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+}
+
+.game-item-icon img,
+.game-change-image img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  image-rendering: auto;
+}
+
+.game-change-image .game-item-icon {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+
+.game-change-image em {
+  padding: 4px;
+  color: var(--muted-ink);
+  font-size: 0.68rem;
+  font-style: normal;
+  line-height: 1.2;
+  text-align: center;
+}
+
+.game-link-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.game-link-waiting,
+.game-link-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: color-mix(in srgb, var(--accent) 82%, var(--app-ink));
+  font-size: 0.86rem;
+  font-weight: 700;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.game-link-inline {
+  margin-left: 6px;
+}
+
+.game-link-picker {
+  display: grid;
+  gap: 8px;
+  border: 1px solid color-mix(in srgb, var(--gold) 30%, var(--card-border));
+  border-radius: 12px;
+  padding: 10px;
+  background: color-mix(in srgb, var(--field-bg) 70%, transparent);
+}
+
+.game-link-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  border: 1px solid color-mix(in srgb, var(--gold) 34%, var(--card-border));
+  border-radius: 10px;
+  padding: 0 10px;
+  background: var(--field-bg);
+  color: var(--muted-ink);
+}
+
+.game-link-search input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: var(--app-ink);
+  outline: none;
+}
+
+.game-link-results {
+  display: grid;
+  max-height: 260px;
+  gap: 4px;
+  overflow-y: auto;
+}
+
+.game-link-result {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  padding: 5px 8px;
+  background: transparent;
+  color: var(--app-ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.game-link-result:hover,
+.game-link-result:focus-visible {
+  border-color: var(--gold);
+  background: color-mix(in srgb, var(--gold) 16%, var(--field-bg));
+}
+
+.game-link-result > span:last-child {
+  display: grid;
+  min-width: 0;
+}
+
+.game-link-result small {
+  color: var(--muted-ink);
+  font-size: 0.76rem;
+}
+
+.game-send-panel {
+  display: grid;
+  gap: 10px;
+  border-top: 1px solid color-mix(in srgb, var(--gold) 30%, var(--card-border));
+  padding-top: 10px;
+}
+
+.game-send-intro,
+.game-send-result p {
+  margin: 0;
+  color: var(--muted-ink);
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+.game-send-result {
+  display: grid;
+  gap: 6px;
+}
+
+.game-send-result .is-problem,
+.game-change-notice {
+  color: var(--danger-ink);
+}
+
+.game-send-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  border: 1px solid color-mix(in srgb, var(--card-border) 88%, var(--gold));
+  border-radius: 12px;
+  padding: 10px;
+  background: color-mix(in srgb, var(--card-bg) 78%, transparent);
+  cursor: pointer;
+}
+
+.game-send-row.is-disabled {
+  cursor: default;
+  opacity: 0.72;
+}
+
+.game-send-row input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  accent-color: var(--accent);
+}
+
+.game-send-row > div {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+}
+
+.game-send-row > div > span {
+  color: var(--muted-ink);
+  font-size: 0.84rem;
+}
+
+.game-change-images {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  color: var(--muted-ink);
+}
+
+.game-change-images figure {
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  margin: 0;
+}
+
+.game-change-images figcaption {
+  color: var(--muted-ink);
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.game-changes-page .game-change-image {
+  width: 96px;
+  height: 96px;
+  border-radius: 14px;
+}
+
+.game-change-text-list {
+  display: grid;
+  gap: 10px;
+}
+
+.game-change-text {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.game-change-text p,
+.game-link-control .game-change-text p {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  border-left: 3px solid color-mix(in srgb, var(--card-border) 80%, transparent);
+  padding-left: 10px;
+  color: var(--app-ink);
+  font-size: 0.92rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.game-change-text p + p {
+  border-left-color: var(--gold);
+}
+
+.game-change-text small {
+  color: var(--muted-ink);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.game-change-text em {
+  color: var(--muted-ink);
+}
+
+.game-icon-fallback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.game-icon-fallback label {
+  position: relative;
+  overflow: hidden;
+}
+
+.game-icon-fallback input[type="file"] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.game-icon-fallback small {
+  flex-basis: 100%;
+  color: var(--muted-ink);
+}
+
+.game-changes-refresh {
+  display: grid;
+  justify-items: end;
+  gap: 4px;
+}
+
+.game-changes-refresh small,
+.game-changes-hint,
+.game-changes-empty {
+  margin: 0;
+  color: var(--muted-ink);
+  font-size: 0.86rem;
+}
+
+.game-changes-section {
+  border: 1px solid var(--panel-border);
+  border-radius: 16px;
+  padding: 1rem;
+  background: var(--panel-bg);
+  box-shadow: var(--panel-shadow);
+}
+
+.game-changes-section > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.85rem;
+}
+
+.game-changes-section h3 {
+  margin: 0;
+  font-size: 1.6rem;
+}
+
+.game-changes-section > header span {
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  padding: 0.3rem 0.6rem;
+  background: var(--field-bg);
+  color: var(--muted-ink);
+  font-size: 0.8rem;
+}
+
+.game-changes-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
+  gap: 0.9rem;
+  align-items: start;
+}
+
+.game-changes-more {
+  justify-self: start;
+}
+
+.game-change-card {
+  display: grid;
+  gap: 12px;
+  border: 1px solid var(--card-border);
+  border-radius: 14px;
+  padding: 0.95rem;
+  background: var(--card-bg);
+  color: var(--app-ink);
+}
+
+.game-change-card.is-conflicted {
+  border-color: var(--danger-border);
+}
+
+.game-change-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.game-change-card-head h4 {
+  margin: 0;
+  font-size: 1.3rem;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.game-change-card-head p,
+.game-change-note {
+  margin: 2px 0 0;
+  color: var(--muted-ink);
+  font-size: 0.84rem;
+}
+
+.game-change-pill {
+  flex: 0 0 auto;
+  border: 1px solid color-mix(in srgb, var(--gold) 55%, var(--card-border));
+  border-radius: 999px;
+  padding: 3px 10px;
+  background: color-mix(in srgb, var(--gold) 16%, var(--field-bg));
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.game-change-pill.is-applied,
+.game-change-pill.is-accepted {
+  border-color: color-mix(in srgb, var(--accent-2) 60%, var(--card-border));
+  background: color-mix(in srgb, var(--accent-2) 18%, var(--field-bg));
+}
+
+.game-change-pill.is-conflicted,
+.game-change-pill.is-declined {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--danger-ink);
+}
+
+.game-change-pill.is-superseded,
+.game-change-pill.is-withdrawn {
+  border-color: var(--card-border);
+  background: var(--field-bg);
+  color: var(--muted-ink);
+}
+
+.game-change-body {
+  display: grid;
+  gap: 12px;
+}
+
+.game-change-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted-ink);
+  font-size: 0.9rem;
+}
+
+.game-change-state {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.game-change-state svg {
+  flex: 0 0 auto;
+  margin-top: 3px;
+  color: color-mix(in srgb, var(--gold) 78%, var(--muted-ink));
+}
+
+.game-change-notice {
+  margin: 0;
+  border: 1px solid var(--danger-border);
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: var(--danger-bg);
+  font-size: 0.86rem;
+}
+
+.game-change-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.game-change-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.88rem;
+}
+
+.game-change-decline {
+  display: grid;
+  flex: 1 1 100%;
+  gap: 8px;
+}
+
+.game-change-decline label {
+  display: grid;
+  gap: 4px;
+  font-size: 0.86rem;
+  font-weight: 700;
+}
+
+.game-change-decline textarea {
+  min-height: 70px;
+  font-weight: 400;
+}
+
+.game-change-decline > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.game-change-details {
+  border-top: 1px solid color-mix(in srgb, var(--card-border) 80%, transparent);
+  padding-top: 8px;
+  color: var(--muted-ink);
+  font-size: 0.84rem;
+}
+
+.game-change-details summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.game-change-details p {
+  margin: 8px 0 0;
+}
+
+.game-change-details ol {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.game-change-details li {
+  display: grid;
+  grid-template-columns: minmax(0, 150px) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.game-change-details li span {
+  color: var(--app-ink);
+}
+
+.game-change-details dl {
+  display: grid;
+  gap: 4px;
+  margin: 10px 0 0;
+}
+
+.game-change-details dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 150px) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.game-change-details dt {
+  font-weight: 700;
+}
+
+.game-change-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.8rem;
+}
+
+.game-change-prompts {
+  position: fixed;
+  right: 16px;
+  bottom: 52px;
+  z-index: 2147482000;
+  display: grid;
+  width: min(340px, calc(100vw - 32px));
+  gap: 10px;
+}
+
+.game-change-prompt {
+  display: grid;
+  gap: 8px;
+  border: 1px solid var(--modal-frame);
+  border-radius: 14px;
+  padding: 12px 14px;
+  background: var(--modal-bg);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.32);
+  color: var(--app-ink);
+}
+
+.game-change-prompt-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.game-change-prompt-head svg {
+  flex: 0 0 auto;
+  color: color-mix(in srgb, var(--gold) 78%, var(--muted-ink));
+}
+
+.game-change-prompt-head strong {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.game-change-prompt-close {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted-ink);
+  cursor: pointer;
+}
+
+.game-change-prompt p {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
+.game-change-prompt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }

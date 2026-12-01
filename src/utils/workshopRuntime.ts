@@ -1,5 +1,5 @@
-// STL Workshop runtime contract (docs/stl-workshop-integration.md).
-// Standalone, Vercel and Tauri builds have no Workshop signal and keep their normal behavior.
+// STL Workshop runtime contract (docs/stl-workshop-integration.md) and the desktop app's bridge (docs/desktop-app.md).
+// Standalone, Vercel and Tauri builds have no Workshop signal and no desktop bridge, and keep their normal behavior.
 
 export type WorkshopMode = "standalone" | "offline" | "live";
 
@@ -22,11 +22,36 @@ export interface WorkshopSnapshot {
   settings: unknown;
 }
 
+/**
+ * The desktop app's bridge, `window.stlDesktopHost` (desktop/preload.cjs). The app loads this
+ * same web app from its production origin, so the bridge changes only how people sign in:
+ * Google sign-in goes through the system browser, and the STL Launcher can hand over a session.
+ */
+export interface StlDesktopHostBridge {
+  version: 1;
+  appId: string;
+  shell: "electron";
+  appVersion: string;
+  requestSession(): Promise<unknown>;
+  onSession(listener: (payload: unknown) => void): () => void;
+  signIn(): Promise<unknown>;
+  onCredential(listener: (credential: string) => void): () => void;
+  signOut(): Promise<unknown>;
+  /** No argument: is an STL account waiting to be linked? `{complete: true}`: link it to the signed-in member. */
+  accountLink(request?: { complete?: boolean }): Promise<unknown>;
+}
+
+/** Where the app is running. `browser` covers Vercel, `npm run dev` and the old Tauri wrapper. */
+export type ShellMode = "browser" | "workshop" | "desktop";
+
 declare global {
   interface Window {
     stlWorkshopHost?: unknown;
+    stlDesktopHost?: unknown;
   }
 }
+
+export const DESKTOP_HOST_APP_ID = "tavern-cook-book";
 
 export const OFFLINE_SERVICE_MESSAGE =
   "Workshop Offline Preview: team sync, Google Drive, Tavern Scribe and narration are disabled. Use Launch Live Cookbook in STL Workshop for current team data.";
@@ -48,9 +73,30 @@ export function resolveWorkshopMode(envMode: unknown, host: StlWorkshopHostBridg
   return "standalone";
 }
 
+export function readDesktopHost(candidate: unknown): StlDesktopHostBridge | null {
+  if (!candidate || typeof candidate !== "object") return null;
+  const host = candidate as Record<string, unknown>;
+  if (host.version !== 1 || host.shell !== "electron" || host.appId !== DESKTOP_HOST_APP_ID) return null;
+  if (typeof host.appVersion !== "string") return null;
+  const methods = ["requestSession", "onSession", "signIn", "onCredential", "signOut", "accountLink"];
+  if (methods.some((name) => typeof host[name] !== "function")) return null;
+  return host as unknown as StlDesktopHostBridge;
+}
+
+// A Workshop mode always wins: inside STL Workshop the desktop bridge is ignored, so it can never
+// lift the offline preview's restrictions. Without either signal the app is a plain browser page.
+export function resolveShellMode(mode: WorkshopMode, desktop: StlDesktopHostBridge | null): ShellMode {
+  if (mode !== "standalone") return "workshop";
+  return desktop ? "desktop" : "browser";
+}
+
 const runtimeEnv = (import.meta as unknown as { env?: Record<string, unknown> }).env;
 export const workshopHost = typeof window === "undefined" ? null : readWorkshopHost(window.stlWorkshopHost);
 export const workshopMode: WorkshopMode = resolveWorkshopMode(runtimeEnv?.VITE_STL_WORKSHOP_MODE, workshopHost);
+const detectedDesktopHost = typeof window === "undefined" ? null : readDesktopHost(window.stlDesktopHost);
+export const shellMode: ShellMode = resolveShellMode(workshopMode, detectedDesktopHost);
+/** The desktop app's bridge, or null anywhere else (including inside STL Workshop). */
+export const desktopHost = shellMode === "desktop" ? detectedDesktopHost : null;
 
 export function isWorkshopOffline() {
   return workshopMode === "offline";
@@ -62,6 +108,33 @@ export function isWorkshopLive() {
 
 export function workshopSignInAvailable() {
   return workshopMode === "live" && typeof workshopHost?.signIn === "function";
+}
+
+export function isDesktopHostShell() {
+  return shellMode === "desktop";
+}
+
+/** The desktop app signs in with Google through the system browser, like Workshop's live preview. */
+export function desktopSignInAvailable() {
+  return Boolean(desktopHost);
+}
+
+export interface DesktopAccountLinkStatus {
+  /** An STL account signed in through the STL Launcher and is waiting to be linked. */
+  pending: boolean;
+  /** That account's display name, for the sentence on the sign-in page. */
+  name: string;
+  /** The link was made by this call. */
+  linked: boolean;
+}
+
+export function readDesktopAccountLink(value: unknown): DesktopAccountLinkStatus {
+  const status = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  return {
+    pending: status.pending === true,
+    name: typeof status.name === "string" ? status.name.trim().slice(0, 200) : "",
+    linked: status.linked === true
+  };
 }
 
 export type OfflineRequestDecision = "local" | "api" | "blocked";

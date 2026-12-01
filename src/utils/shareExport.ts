@@ -67,7 +67,7 @@ const publicCreature = (creature: BestiaryCreature) => ({
 });
 
 const sharedViews = [
-  ...mainNavigation.filter((item) => item.id !== "settings" && item.id !== "search"),
+  ...mainNavigation.filter((item) => item.id !== "settings" && item.id !== "search" && item.id !== "gameChanges"),
   ...dashboardBoxes.filter(
     (box, index, boxes) =>
       !mainNavigation.some((item) => item.id === box.id) &&

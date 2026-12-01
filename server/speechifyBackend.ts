@@ -1,6 +1,6 @@
 import type { IncomingHttpHeaders } from "node:http";
 import { createHash } from "node:crypto";
-import { verifyRequestIdentity } from "./authSession.js";
+import { authorizeTeamRequest, type TeamAuthorizer } from "./teamAccess.js";
 
 const SPEECHIFY_API_BASE = "https://api.speechify.ai/v1";
 const DEFAULT_MODEL = "simba-3.0";
@@ -82,8 +82,8 @@ export function getSpeechifyHealth() {
   };
 }
 
-export async function listSpeechifyVoices(headers: IncomingHttpHeaders) {
-  const auth = await verifyGoogleCredential(headers);
+export async function listSpeechifyVoices(headers: IncomingHttpHeaders, authorize: TeamAuthorizer = authorizeTeamRequest) {
+  const auth = await requireTeamMember(headers, authorize);
   if (!auth.ok) return { status: auth.status, body: { error: auth.error } };
   const apiKey = process.env.SPEECHIFY_API_KEY;
   if (!apiKey) {
@@ -146,16 +146,29 @@ export async function listSpeechifyVoices(headers: IncomingHttpHeaders) {
   }
 }
 
-export async function handleSpeechifyPost(headers: IncomingHttpHeaders, body: SpeechifyRequest) {
+/**
+ * Narration spends the studio's Speechify budget and reads unpublished story text, so every
+ * action is for signed-in team members (any role), checked before anything else happens.
+ * Creating a shared recording stays admin only.
+ */
+export async function handleSpeechifyPost(
+  headers: IncomingHttpHeaders,
+  body: SpeechifyRequest,
+  authorize: TeamAuthorizer = authorizeTeamRequest
+) {
   const action = stringValue(body.action);
-  if (action === "recording-status") return speechifyRecordingStatus(headers, body);
-  if (action === "load-recording") return loadSpeechifyRecording(headers, body);
-  if (action === "record") return recordSpeechifyAudio(headers, body);
-  return synthesizeSpeechifyAudio(headers, body);
+  if (action === "recording-status") return speechifyRecordingStatus(headers, body, authorize);
+  if (action === "load-recording") return loadSpeechifyRecording(headers, body, authorize);
+  if (action === "record") return recordSpeechifyAudio(headers, body, authorize);
+  return synthesizeSpeechifyAudio(headers, body, authorize);
 }
 
-export async function synthesizeSpeechifyAudio(headers: IncomingHttpHeaders, body: SpeechifyRequest) {
-  const auth = await verifyGoogleCredential(headers);
+export async function synthesizeSpeechifyAudio(
+  headers: IncomingHttpHeaders,
+  body: SpeechifyRequest,
+  authorize: TeamAuthorizer = authorizeTeamRequest
+) {
+  const auth = await requireTeamMember(headers, authorize);
   if (!auth.ok) return jsonAudioError(auth.status, auth.error);
   const apiKey = process.env.SPEECHIFY_API_KEY;
   if (!apiKey) {
@@ -198,8 +211,8 @@ export async function synthesizeSpeechifyAudio(headers: IncomingHttpHeaders, bod
   }
 }
 
-async function speechifyRecordingStatus(headers: IncomingHttpHeaders, body: SpeechifyRequest) {
-  const auth = await verifyGoogleCredential(headers);
+async function speechifyRecordingStatus(headers: IncomingHttpHeaders, body: SpeechifyRequest, authorize: TeamAuthorizer) {
+  const auth = await requireTeamMember(headers, authorize);
   if (!auth.ok) return jsonAudioError(auth.status, auth.error);
   if (!narrationStorageConfigured()) return narrationStorageError();
 
@@ -239,8 +252,8 @@ async function speechifyRecordingStatus(headers: IncomingHttpHeaders, body: Spee
   }
 }
 
-async function loadSpeechifyRecording(headers: IncomingHttpHeaders, body: SpeechifyRequest) {
-  const auth = await verifyGoogleCredential(headers);
+async function loadSpeechifyRecording(headers: IncomingHttpHeaders, body: SpeechifyRequest, authorize: TeamAuthorizer) {
+  const auth = await requireTeamMember(headers, authorize);
   if (!auth.ok) return jsonAudioError(auth.status, auth.error);
   if (!narrationStorageConfigured()) return narrationStorageError();
 
@@ -264,8 +277,8 @@ async function loadSpeechifyRecording(headers: IncomingHttpHeaders, body: Speech
   }
 }
 
-async function recordSpeechifyAudio(headers: IncomingHttpHeaders, body: SpeechifyRequest) {
-  const auth = await verifyGoogleCredential(headers);
+async function recordSpeechifyAudio(headers: IncomingHttpHeaders, body: SpeechifyRequest, authorize: TeamAuthorizer) {
+  const auth = await requireTeamMember(headers, authorize);
   if (!auth.ok) return jsonAudioError(auth.status, auth.error);
   if (!speechifyRecordingAdminEmails().includes(auth.email)) {
     return jsonAudioError(403, "Only a Tavern Cook Book admin can create shared narration recordings.");
@@ -903,10 +916,12 @@ function consumeSpeechifyRequest(email: string) {
   return true;
 }
 
-async function verifyGoogleCredential(headers: IncomingHttpHeaders): Promise<
+/** 401 without a valid sign-in, 403 for an account that is not on the Cook Book team, 503 when the team list cannot be read. */
+async function requireTeamMember(headers: IncomingHttpHeaders, authorize: TeamAuthorizer): Promise<
   | { ok: true; email: string }
   | { ok: false; status: number; error: string }
 > {
-  return verifyRequestIdentity(headers);
+  const access = await authorize(headers, "member");
+  return access.ok ? { ok: true, email: access.email } : { ok: false, status: access.status, error: access.error };
 }
 import { supabaseBackendHeaders, supabaseBackendKey } from "./supabaseCredentials.js";
