@@ -97,7 +97,7 @@ Accounts approved on another STL app before get it at once:
 .\node_modules\electron\dist\electron.exe .cache\tavern-cook-book-publish.cjs --grant <email>
 ```
 
-Anyone else gets an invitation link (written to its own file in `.cache`, never printed), opens it signed in to their STL account, and is then approved:
+Anyone else gets an invitation link (written to its own file in `.cache`, never printed), opens it signed in to their STL account, and is then approved. The service sends no email: the link in that file is the only way in, and it is valid for seven days.
 
 ```powershell
 .\node_modules\electron\dist\electron.exe .cache\tavern-cook-book-publish.cjs --invite <email>
@@ -106,6 +106,14 @@ Anyone else gets an invitation link (written to its own file in `.cache`, never 
 ```powershell
 .\node_modules\electron\dist\electron.exe .cache\tavern-cook-book-publish.cjs --approve <email>
 ```
+
+If an invitation's link is lost before anyone claimed it, withdraw it and invite again:
+
+```powershell
+.\node_modules\electron\dist\electron.exe .cache\tavern-cook-book-publish.cjs --revoke-invite <email>
+```
+
+A person the app is shared with also has to be on the Cook Book team (Settings, access list), or their Google sign-in inside the app is refused.
 
 ### 7. First start for each teammate
 
@@ -132,6 +140,6 @@ Verified on December 1, 2026:
 
 Not verified:
 
-- `--invite`, `--grant`, `--accounts`, `--approve` and `--art` for this app: never run.
+- `--approve` and `--art` for this app: never run. `--accounts`, `--grant`, `--revoke-invite` and `--invite` were run on December 1, 2026: one invitation is waiting to be claimed, and no teammate has the app yet.
 - Installing and opening the app from an installed STL Launcher, on this PC or another, and a complete sign-in there: the first-time Google link, then a start that is signed straight in.
 - A Google sign-in from the app's window.
