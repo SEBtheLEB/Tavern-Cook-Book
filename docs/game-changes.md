@@ -98,6 +98,8 @@ Account links (`{accountId, email, name, linkedAt}`, an STL account linked to a 
 
 `supabase/migrations/20261201000000_tavern_change_requests.sql` creates `tavern_change_requests`, `tavern_change_blobs`, `tavern_change_catalogues` and `tavern_account_links` in `public`, with row level security enabled and `anon` / `authenticated` revoked, in the same style as the team sync table. It ends with a commented block for the shared studio project (`TAVERN_SUPABASE_SCHEMA=tavern`, role `stl_tavern_backend`, see `docs/shared-supabase.md`).
 
+Production runs on the shared studio project, so the file to run there is `supabase/shared-studio/20261201000000_tavern_change_requests.tavern-schema.sql`: the same four tables in the `tavern` schema with the grants and policies for `stl_tavern_backend`, in one transaction, safe to run again. Keep the two files in step when a table changes.
+
 It is prepared only. To turn game changes on in production, run it in the Supabase SQL editor (or through Supabase migrations) for the project the Cook Book uses; the backend looks for the tables on every request, so no new deployment should be needed. This has not been tried against a real project yet.
 
 ## Environment variables
