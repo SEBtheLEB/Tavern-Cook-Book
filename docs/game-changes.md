@@ -4,7 +4,7 @@ The Tavern Cook Book is a *change source* for STL Workshop. A teammate proposes 
 
 This is the source side of the change source contract, `stl.change-source/1`. The contract (project declaration, data shapes, Workshop's behaviour) belongs to the STL Engine repository, where the Project Inbox guide `docs/project-inbox.md` is its canonical copy once the Workshop side is built (it did not exist yet when this page was written). This page describes what this backend does.
 
-Status: the backend, its tests and the database migration are in the repository. **The migration has not been applied to any Supabase project**, so in production the API answers `503 {"ok":false,"error":"Game changes are not set up yet."}` until it is. `action=info` works without it.
+Status (December 1, 2026): the backend is deployed to production (`main`, merged as pull request 2). **The tables have not been created on the shared studio project yet**, so in production the API answers `503 {"ok":false,"error":"Game changes are not set up yet."}` to a signed-in member until `supabase/shared-studio/20261201000000_tavern_change_requests.tavern-schema.sql` is run there. Every action needs a signed-in team member; without one the answer is `401`.
 
 ## Who may do what
 
@@ -100,7 +100,7 @@ Account links (`{accountId, email, name, linkedAt}`, an STL account linked to a 
 
 Production runs on the shared studio project, so the file to run there is `supabase/shared-studio/20261201000000_tavern_change_requests.tavern-schema.sql`: the same four tables in the `tavern` schema with the grants and policies for `stl_tavern_backend`, in one transaction, safe to run again. Keep the two files in step when a table changes.
 
-It is prepared only. To turn game changes on in production, run it in the Supabase SQL editor (or through Supabase migrations) for the project the Cook Book uses; the backend looks for the tables on every request, so no new deployment should be needed. This has not been tried against a real project yet.
+To turn game changes on in production, run the shared-studio file in the Supabase SQL editor of the shared studio project (it needs an administrator sign-in; no agent credential on the work PC can create tables there). The backend looks for the tables on every request, so no new deployment should be needed. This has not been tried against a real project yet.
 
 ## Environment variables
 

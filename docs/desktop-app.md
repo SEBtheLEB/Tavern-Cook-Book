@@ -9,15 +9,12 @@ The STL Workshop development host (Workshop Preview and Launch Live Cookbook) is
 
 ## Status (December 1, 2026)
 
-Built and checked on this PC only. **Nothing is published and nothing is deployed.**
+Published. Version 1.1.0 is in STL Launcher's catalogue (owner account only so far), the web app and backend it shows are deployed, and STL Launcher 0.5.6 starts it with a sign-on ticket.
 
 - The shell, the backend routes and the web app changes are in the repository, with tests.
-- A package was built and the packaged app passed the hidden smoke check against a local stand-in.
-- **Not done yet, and needed before the app is useful:**
-  1. The web app and backend in this repository must be deployed. The app shows the *deployed* web app; the one in production today does not know the app's bridge, so it would show the in-page Google button, which cannot finish inside the app's window.
-  2. STL Launcher and the STL account service must offer sign-on: the Launcher has to start the app with the variables below, and `https://stlproductionz.io/api/studio` has to answer `app.signon.exchange`. Neither exists in the Launcher checkout on this PC yet. Until then the app works with its own Google sign-in and never sees a ticket.
-  3. `TAVERN_STL_SIGNON_SECRET` must be set for the backend, and the account-link table must exist (the game changes migration, `docs/game-changes.md`). Without them `mode=signon` answers `503` and the app uses its own sign-in.
-- Never tried for real: a Google sign-in from the app, the STL Launcher starting the app, the visible window (every test run is hidden), a download's Save dialog, another PC.
+- The published package passed the hidden smoke check against a local stand-in, and the live release was installed from the catalogue into a throwaway profile with the Launcher's integrity check.
+- Launcher sign-on was checked against the live services up to the last step: the STL service issued a ticket to the owner's Launcher session, this backend exchanged it with `TAVERN_STL_SIGNON_SECRET`, and a second use was refused. The backend then answered `503` because **the account-link table does not exist yet** (the game changes tables, `docs/game-changes.md`). Until that file is run the app uses its own Google sign-in.
+- Never tried for real: a Google sign-in from the app, the installed Launcher starting the installed app, the visible window (every test run is hidden), a download's Save dialog, another PC.
 
 ## What the window shows
 
