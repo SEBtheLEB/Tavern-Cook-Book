@@ -2,7 +2,7 @@
 
 How a version of The Tavern Cook Book desktop app (`docs/desktop-app.md`) gets from this repository into STL Launcher. Modelled on STL Architect's release steps (STL Architect `docs/development.md` section 15, STL Launcher `docs/stl-architect.md`).
 
-**Status, December 1, 2026: version 1.1.0 is published**, to the owner account only. The web app and backend are deployed, sign-on is on for the app in the STL account service, and STL Launcher 0.5.6 passes the ticket. One step is still open: the account-link table (step 2 below). Every step below that changes something outside this PC is marked **owner go-ahead**: it is not to be run by an agent without the owner saying so.
+**Status, December 1, 2026: version 1.1.0 is published**, to the owner account only. The web app and backend are deployed, sign-on is on for the app in the STL account service, STL Launcher 0.5.6 passes the ticket, and the account-link table exists. Every step below that changes something outside this PC is marked **owner go-ahead**: it is not to be run by an agent without the owner saying so.
 
 In the Launcher's catalogue the app is: app id **`tavern-cook-book`**, kind `app`, channel **`stable`**, entry `Application/The Tavern Cook Book.exe`.
 
@@ -11,7 +11,7 @@ In the Launcher's catalogue the app is: app id **`tavern-cook-book`**, kind `app
 These are needed once. Where they stand on December 1, 2026:
 
 1. **Deploy the web app and backend**: done. `main` holds this work (pull request 2) and Vercel deployed it. To see that a backend has it: `POST /api/session?mode=signon` with an empty body answers `400` (the backend before this change answers `401`).
-2. **Create the account-link table** (owner go-ahead): **not done**. Launcher sign-on stores which STL account is which team member in `tavern_account_links`, one of the game changes tables. Production runs on the shared studio project, so the file to run in its Supabase SQL editor is `supabase/shared-studio/20261201000000_tavern_change_requests.tavern-schema.sql` (`docs/game-changes.md`, "The migration"). Until then `mode=signon` answers `503 STL Launcher sign-on is not set up for the Cook Book yet.` and the app uses its own Google sign-in.
+2. **Create the account-link table**: done. Launcher sign-on stores which STL account is which team member in `tavern_account_links`, one of the game changes tables. Production runs on the shared studio project, so the file that was run in its Supabase SQL editor is `supabase/shared-studio/20261201000000_tavern_change_requests.tavern-schema.sql` (`docs/game-changes.md`, "The migration"). A backend without the table answers `503 STL Launcher sign-on is not set up for the Cook Book yet.` and the app uses its own Google sign-in.
 3. **Sign-on in the STL account service and the Launcher**: done. `https://stlproductionz.io/api/studio` answers `app.signon` and `app.signon.exchange` (website pull request 11, contract in the website's `docs/app-sign-on.md`), and STL Launcher 0.5.6 starts a sign-on app with `STL_APP_SIGNON_TICKET`, `STL_APP_SIGNON_EXPIRES_AT`, `STL_APP_SIGNON_ISSUER`, `STL_APP_ID`, `STL_APP_CHANNEL` and `STL_ACCOUNT_NAME` (Launcher `docs/app-sign-on.md`).
 4. **Enable sign-on for `tavern-cook-book`**: done. The app record has `signOn: true` (set by the publish script's `app.save`). One random secret was generated on the work PC and stored, without being shown or written to a file, as `STUDIO_APP_SIGNON_TAVERN_COOK_BOOK_CLIENT_SECRET` on the website's Vercel project (named by `STUDIO_APP_SIGNON_CLIENTS`) and as `TAVERN_STL_SIGNON_SECRET` on the Cook Book's. To replace it, generate a new value and set it in both places the same way (`vercel env add <NAME> production --sensitive --force`, value on standard input), then redeploy both; it must never be put in a file, a chat or a command line.
 
@@ -127,11 +127,11 @@ Add a row here after publishing.
 Verified on December 1, 2026:
 
 - `--check`, `--publish` and `--verify-install 1.1.0` of the publish script against the live catalogue.
-- A real sign-on ticket: the STL service issued it to the owner's Launcher session, the Cook Book backend exchanged it, and a second use was refused (`.cache\tavern-cook-book-signon-check.cjs` in the Launcher folder; it prints statuses only).
+- A real sign-on ticket: the STL service issued it to the owner's Launcher session, the Cook Book backend exchanged it and answered `needsLink` (no link exists for that STL account yet), and a second use was refused (`.cache\tavern-cook-book-signon-check.cjs` in the Launcher folder; it prints statuses only).
 - STL Launcher 0.5.6 (source) installed the live release and would start it with the six sign-on variables.
 
 Not verified:
 
 - `--invite`, `--grant`, `--accounts`, `--approve` and `--art` for this app: never run.
-- Installing and opening the app from an installed STL Launcher, on this PC or another, and a complete sign-in there (it needs step 2 above first).
+- Installing and opening the app from an installed STL Launcher, on this PC or another, and a complete sign-in there: the first-time Google link, then a start that is signed straight in.
 - A Google sign-in from the app's window.

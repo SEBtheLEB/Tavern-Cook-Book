@@ -13,7 +13,7 @@ Published. Version 1.1.0 is in STL Launcher's catalogue (owner account only so f
 
 - The shell, the backend routes and the web app changes are in the repository, with tests.
 - The published package passed the hidden smoke check against a local stand-in, and the live release was installed from the catalogue into a throwaway profile with the Launcher's integrity check.
-- Launcher sign-on was checked against the live services up to the last step: the STL service issued a ticket to the owner's Launcher session, this backend exchanged it with `TAVERN_STL_SIGNON_SECRET`, and a second use was refused. The backend then answered `503` because **the account-link table does not exist yet** (the game changes tables, `docs/game-changes.md`). Until that file is run the app uses its own Google sign-in.
+- Launcher sign-on was checked against the live services: the STL service issued a ticket to the owner's Launcher session, this backend exchanged it with `TAVERN_STL_SIGNON_SECRET`, found no link for that STL account in `tavern_account_links`, and answered `needsLink` with a link token (the first-time step below). A second use of the same ticket was refused. Not done yet: the one-time Google sign-in that makes the link, and a start that is signed straight in.
 - Never tried for real: a Google sign-in from the app, the installed Launcher starting the installed app, the visible window (every test run is hidden), a download's Save dialog, another PC.
 
 ## What the window shows
