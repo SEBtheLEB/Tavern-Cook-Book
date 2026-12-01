@@ -8,3 +8,12 @@ dist/
 
 .vercel
 src-tauri/target/
+
+# Desktop app builds (npm run desktop:package, docs/desktop-app.md)
+Builds/
+
+# STL Workshop local project state (editor layout, recovery drafts)
+.stl/
+
+# Local game-change store used by `npm run dev` (see docs/game-changes.md)
+.tavern-changes/

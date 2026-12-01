@@ -1,6 +1,6 @@
 {
   "name": "the-tavern-cook-book",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -12,11 +12,15 @@
     "dev:server": "tsx server/index.ts",
     "build": "tsc && vite build --configLoader native",
     "build:viewer": "tsc && vite build --configLoader native",
+    "desktop:electron": "node scripts/desktop-electron.cjs",
+    "desktop:package": "node scripts/package-desktop.cjs",
+    "desktop:smoke": "node scripts/smoke-desktop.cjs",
     "desktop:build": "tauri build",
     "desktop:dev": "tauri dev",
     "preview": "vite preview --host 127.0.0.1",
     "tauri": "tauri",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test tests/*.test.ts"
   },
   "dependencies": {
     "@liveblocks/client": "^3.19.0",

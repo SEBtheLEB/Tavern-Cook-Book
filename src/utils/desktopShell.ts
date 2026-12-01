@@ -1,5 +1,16 @@
+import {
+  desktopHost,
+  desktopSignInAvailable,
+  readDesktopAccountLink,
+  workshopHost,
+  workshopSignInAvailable,
+  type DesktopAccountLinkStatus
+} from "./workshopRuntime";
+
 const DESKTOP_AUTH_SCHEME = "stl-tavern-cook-book";
 export const DESKTOP_AUTH_RETURN_URL = `${DESKTOP_AUTH_SCHEME}://auth`;
+// The one-time loopback receiver of STL Workshop and of the desktop app (RFC 8252 style): http://127.0.0.1:<port>/stl-workshop/auth/<nonce>
+const WORKSHOP_AUTH_RETURN_PATH = /^\/stl-workshop\/auth\/[A-Za-z0-9_-]{16,128}$/;
 
 type AuthCredentialHandler = (credential: string) => void;
 type AuthErrorHandler = (message: string) => void;
@@ -26,7 +37,29 @@ export function buildDesktopBrowserSignInUrl() {
   return url.toString();
 }
 
+// A host whose bridge opens the sign-in page in the system browser and hands the credential back:
+// STL Workshop's Launch Live Cookbook preview, or the desktop app (docs/desktop-app.md).
+function browserSignInHost() {
+  if (workshopSignInAvailable()) return workshopHost;
+  return desktopSignInAvailable() ? desktopHost : null;
+}
+
+/** True where reconnecting Google also has to go through the system browser. */
+export function hostBrowserSignInAvailable() {
+  return Boolean(browserSignInHost());
+}
+
+// Google sign-in for the desktop app, the old Tauri wrapper and STL Workshop's live preview happens in the system browser.
+export function usesExternalBrowserSignIn() {
+  return isTauriDesktopShell() || hostBrowserSignInAvailable();
+}
+
 export async function openDesktopSignInInSystemBrowser() {
+  const host = browserSignInHost();
+  if (host) {
+    await host.signIn?.();
+    return true;
+  }
   const signInUrl = buildDesktopBrowserSignInUrl();
   try {
     const { openUrl } = await import("@tauri-apps/plugin-opener");
@@ -42,6 +75,12 @@ export async function listenForDesktopAuthCredential(
   onCredential: AuthCredentialHandler,
   onError: AuthErrorHandler
 ) {
+  const host = browserSignInHost();
+  if (host?.onCredential) {
+    return host.onCredential((credential) => {
+      if (typeof credential === "string" && credential) onCredential(credential);
+    });
+  }
   if (!isTauriDesktopShell()) return () => {};
 
   try {
@@ -75,10 +114,62 @@ export function redirectDesktopBrowserCredential(credential: string) {
   }
 }
 
+const NO_ACCOUNT_LINK: DesktopAccountLinkStatus = { pending: false, name: "", linked: false };
+
+/** Desktop app only: is an STL Launcher account waiting to be linked to a Cook Book member? */
+export async function loadDesktopAccountLink(): Promise<DesktopAccountLinkStatus> {
+  if (!desktopHost) return NO_ACCOUNT_LINK;
+  try {
+    return readDesktopAccountLink(await desktopHost.accountLink());
+  } catch {
+    return NO_ACCOUNT_LINK;
+  }
+}
+
+/**
+ * Desktop app only, after a Google sign-in: links the waiting STL Launcher account to the member
+ * who just signed in. The app keeps the link token; this page never sees it. Never throws: a
+ * link that could not be made only means the Launcher asks again next time.
+ */
+export async function completeDesktopAccountLink(): Promise<DesktopAccountLinkStatus> {
+  if (!desktopHost) return NO_ACCOUNT_LINK;
+  try {
+    return readDesktopAccountLink(await desktopHost.accountLink({ complete: true }));
+  } catch {
+    return NO_ACCOUNT_LINK;
+  }
+}
+
+/** Desktop app only: the app forgets the session the STL Launcher handed over. */
+export async function signOutOfDesktopHost() {
+  if (!desktopHost) return;
+  try {
+    await desktopHost.signOut();
+  } catch {
+    // The page's own sign-out has already ended the Cook Book session.
+  }
+}
+
+// The credential is only ever returned to the desktop app's scheme or a loopback receiver (STL Workshop or the desktop app).
+export function isAllowedDesktopReturnUrl(value: string) {
+  try {
+    const url = new URL(value);
+    if (url.protocol === `${DESKTOP_AUTH_SCHEME}:`) {
+      return (url.hostname === "auth" || url.pathname.replace(/^\/+/, "") === "auth") && !url.search && !url.hash;
+    }
+    if (url.protocol !== "http:" || !url.port || url.username || url.password || url.search || url.hash) return false;
+    if (!["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) return false;
+    return WORKSHOP_AUTH_RETURN_PATH.test(url.pathname);
+  } catch {
+    return false;
+  }
+}
+
 function getDesktopReturnUrl() {
   if (typeof window === "undefined") return "";
   const params = new URLSearchParams(window.location.search);
-  return params.get("desktopReturn") || DESKTOP_AUTH_RETURN_URL;
+  const requested = params.get("desktopReturn") || DESKTOP_AUTH_RETURN_URL;
+  return isAllowedDesktopReturnUrl(requested) ? requested : "";
 }
 
 function extractDesktopAuthCredential(value: string) {

@@ -122,6 +122,21 @@ The workflow builds the app with `VITE_READONLY_VIEWER=true`, so the public site
 
 After GitHub Pages publishes, embed that HTTPS URL in Wix.
 
+## Desktop App
+
+The Cook Book also runs as a desktop app, installed and updated through STL Launcher. It is a small Electron shell in `desktop/` that shows the deployed web app in its own window, signs in with Google through your browser, and can be signed in by STL Launcher once your STL account is linked to your Cook Book account. This repository has no Electron dependency: it is run and built with the Electron of the STL Engine checkout beside it.
+
+```bash
+npm run desktop:electron   # run the shell from source
+npm run desktop:package    # build the Windows app and the STL Launcher package
+npm run desktop:smoke      # check a packaged app, hidden, against a local stand-in
+```
+
+- `docs/desktop-app.md`: what it is, sign-in, Launcher sign-on and account linking, environment variables, hardening, packaging and the smoke check.
+- `docs/launcher-release.md`: the release steps for STL Launcher. Publishing is an owner step.
+
+The earlier Tauri wrapper (`src-tauri/`, `npm run desktop:build` / `desktop:dev`) is deprecated and kept only so it keeps working.
+
 ## Reset
 
 Use **Settings > Reset Starter Data** to restore the integrated starter lore.

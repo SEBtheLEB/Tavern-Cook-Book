@@ -1,61 +1,40 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import {
-  clearSessionCookie,
-  createSessionCookie,
-  isSessionConfigured,
-  readSession,
-  verifyGoogleIdToken
-} from "../server/authSession.js";
+import { BodyTooLargeError, readJsonBody, refuseUnsafeRequest } from "../server/httpIo.js";
+import { handleSessionRequest } from "../server/sessionBackend.js";
+
+// A sign-on ticket or a link token, nothing more.
+const MAX_BODY_BYTES = 16_384;
 
 export default async function handler(request: IncomingMessage, response: ServerResponse) {
   response.setHeader("Content-Type", "application/json");
   response.setHeader("Cache-Control", "private, no-store");
+  // `POST` and `DELETE`: a foreign `Origin` is 403, a body that is not JSON is 415. A Google
+  // sign-in sends no body at all, only `Authorization`, and goes through.
+  if (refuseUnsafeRequest(request, response)) return;
 
-  if (request.method === "DELETE") {
-    response.setHeader("Set-Cookie", clearSessionCookie());
-    sendJson(response, 200, { ok: true });
-    return;
-  }
-
-  if (!isSessionConfigured()) {
-    sendJson(response, 503, { ok: false, error: "Secure Cookbook sessions are not configured." });
-    return;
-  }
-
-  if (request.method === "GET") {
-    const session = readSession(request.headers);
-    if (!session) {
-      sendJson(response, 401, { ok: false, error: "Secure Cookbook session is unavailable." });
-      return;
+  let body: unknown = {};
+  if (request.method === "POST") {
+    try {
+      body = await readJsonBody(request, MAX_BODY_BYTES);
+    } catch (error) {
+      if (error instanceof BodyTooLargeError) {
+        response.statusCode = 413;
+        response.end(JSON.stringify({ ok: false, error: "The request is too large." }));
+        return;
+      }
+      // A Google sign-in sends no body at all; an unreadable one is treated the same way.
+      body = {};
     }
-    response.setHeader("Set-Cookie", createSessionCookie(session.email));
-    sendJson(response, 200, { ok: true, email: session.email });
-    return;
   }
 
-  if (request.method !== "POST") {
-    sendJson(response, 405, { ok: false, error: "Method not allowed." });
-    return;
-  }
-
-  const credential = bearerToken(request);
-  const identity = await verifyGoogleIdToken(credential);
-  if (!identity.ok) {
-    sendJson(response, identity.status, { ok: false, error: identity.error });
-    return;
-  }
-
-  response.setHeader("Set-Cookie", createSessionCookie(identity.email));
-  sendJson(response, 200, { ok: true, email: identity.email });
-}
-
-function bearerToken(request: IncomingMessage) {
-  const raw = request.headers.authorization || request.headers.Authorization;
-  const value = Array.isArray(raw) ? raw[0] : raw || "";
-  return value.match(/^Bearer\s+(.+)$/i)?.[1]?.trim() || "";
-}
-
-function sendJson(response: ServerResponse, status: number, body: unknown) {
-  response.statusCode = status;
-  response.end(JSON.stringify(body));
+  const result = await handleSessionRequest({
+    method: request.method || "GET",
+    url: request.url,
+    headers: request.headers,
+    body,
+    remoteAddress: request.socket?.remoteAddress || ""
+  });
+  if (result.setCookie) response.setHeader("Set-Cookie", result.setCookie);
+  response.statusCode = result.status;
+  response.end(JSON.stringify(result.body));
 }

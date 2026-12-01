@@ -22,6 +22,7 @@ import { DriveImageSourceControls } from "./DriveImageSourceControls";
 import { Icon } from "./Icon";
 import { CharacterProfileView } from "./CharacterProfileView";
 import { FavoriteButton } from "./FavoriteButton";
+import { GameLinkControl } from "./GameLinkControl";
 import { isWikiEntry, WikiLayout } from "./WikiLayout";
 import { LoreKeywordText } from "./LoreKeywordText";
 import { LinkedStoryReferencesSection } from "./LinkedStoryReferences";
@@ -761,6 +762,12 @@ export function EntryModal({
               </div>
 
               <aside className="space-y-4">
+                <GameLinkControl
+                  entry={draft}
+                  mode="draft"
+                  onChangeLink={(gameLink) => updateDraft({ gameLink })}
+                />
+
                 <div className="soft-panel rounded p-4">
                   <h3 className="font-display text-xl">Media</h3>
                   <div className="mt-3 space-y-2">
@@ -863,6 +870,14 @@ export function EntryModal({
                 locked={storyReferencesLocked}
                 onOpenStorySource={onOpenStorySource}
               />
+
+              {!readOnly && (
+                <GameLinkControl
+                  entry={draft}
+                  mode="saved"
+                  onChangeLink={(gameLink) => onSave(normalizeEntry({ ...entry, gameLink, updatedAt: new Date().toISOString() }))}
+                />
+              )}
 
               {isWikiEntry(draft) && (
                 <WikiLayout

@@ -15,11 +15,13 @@ import {
 import { fetchRemoteAppSettings } from "../utils/cloudSync";
 import { createAppSession } from "../utils/appSession";
 import {
+  completeDesktopAccountLink,
   isDesktopBrowserAuthRequest,
-  isTauriDesktopShell,
   listenForDesktopAuthCredential,
+  loadDesktopAccountLink,
   openDesktopSignInInSystemBrowser,
-  redirectDesktopBrowserCredential
+  redirectDesktopBrowserCredential,
+  usesExternalBrowserSignIn
 } from "../utils/desktopShell";
 import { DriveAwareImage } from "./DriveAwareImage";
 import { Icon } from "./Icon";
@@ -30,7 +32,8 @@ interface AccessGateProps {
 
 export function AccessGate({ onSignIn }: AccessGateProps) {
   const buttonRef = useRef<HTMLDivElement | null>(null);
-  const desktopShell = isTauriDesktopShell();
+  // The desktop app, the old Tauri wrapper and STL Workshop's Launch Live Cookbook preview send Google sign-in to the system browser.
+  const desktopShell = usesExternalBrowserSignIn();
   const desktopBrowserAuthMode = isDesktopBrowserAuthRequest();
   const desktopExternalSignIn = desktopShell && !desktopBrowserAuthMode;
   const missingClientIdOnLoad = !desktopExternalSignIn && !getAccessGoogleClientId();
@@ -45,6 +48,18 @@ export function AccessGate({ onSignIn }: AccessGateProps) {
   const [clientIdDraft, setClientIdDraft] = useState("");
   const [needsClientIdSetup, setNeedsClientIdSetup] = useState(missingClientIdOnLoad);
   const [openingDesktopBrowser, setOpeningDesktopBrowser] = useState(false);
+  // Desktop app: the STL Launcher signed an STL account in that is not linked to a Cook Book member yet.
+  const [launcherAccountName, setLauncherAccountName] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadDesktopAccountLink().then((status) => {
+      if (!cancelled && status.pending) setLauncherAccountName(status.name);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const completeCredentialSignIn = async (credential: string) => {
     const user = decodeGoogleCredential(credential);
@@ -53,11 +68,22 @@ export function AccessGate({ onSignIn }: AccessGateProps) {
     if (!secureSession.ok || secureSession.email !== user.email) {
       throw new Error(secureSession.error || "The secure Cookbook session could not be created.");
     }
+    // The server decides who is on the team. The list kept in this browser is only the
+    // fallback for when the server could not read the team settings.
+    if (secureSession.accessChecked && !secureSession.role) {
+      clearGoogleAccount();
+      setDeniedUser(user);
+      setMessage("");
+      return;
+    }
     const remoteSettings = await fetchRemoteAppSettings();
     if (remoteSettings.ok && remoteSettings.envelope?.payload?.accessUsers) {
       saveAccessUsers(remoteSettings.envelope.payload.accessUsers);
     }
-    const access = getGoogleUserAccess(user.email);
+    const localAccess = getGoogleUserAccess(user.email);
+    const access = secureSession.accessChecked && secureSession.role
+      ? { email: user.email, role: secureSession.role, label: localAccess?.label || "" }
+      : localAccess;
     if (!access) {
       clearGoogleAccount();
       setDeniedUser(user);
@@ -69,6 +95,9 @@ export function AccessGate({ onSignIn }: AccessGateProps) {
       setMessage("Returning to the desktop app...");
       return;
     }
+
+    // Desktop app: this Google sign-in is the one-time link for the STL Launcher account that is waiting.
+    await completeDesktopAccountLink();
 
     const approvedUser = { ...user, role: access.role };
     saveGoogleAccount(approvedUser);
@@ -178,6 +207,12 @@ export function AccessGate({ onSignIn }: AccessGateProps) {
         <p className="access-eyebrow">Team Cook Book</p>
         <h1 className="font-display">STL Productionz</h1>
         <p>Sign in with Google to open The Tavern Cook Book.</p>
+        {launcherAccountName !== null && (
+          <p className="access-launcher-link">
+            Signed in to STL Launcher{launcherAccountName ? <> as <strong>{launcherAccountName}</strong></> : null}. Sign in with
+            Google once to link your Cook Book account.
+          </p>
+        )}
         {desktopExternalSignIn ? (
           <div className="access-desktop-auth">
             <button

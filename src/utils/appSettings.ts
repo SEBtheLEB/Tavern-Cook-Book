@@ -34,10 +34,13 @@ const hideableTabs: ActiveView[] = [
   "artDirection",
   "developmentBoard",
   "roadmap",
+  "gameChanges",
   "marketing",
   "archive"
 ];
 
+// Game Changes is deliberately not locked for freelancers: anyone who can edit may send a change
+// to the game and should be able to see where it stands. Admins can still hide it per member.
 const freelancerLockedTabs: ActiveView[] = [
   "storyJourney",
   "story",

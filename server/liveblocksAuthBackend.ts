@@ -1,7 +1,6 @@
 import type { IncomingHttpHeaders } from "node:http";
 import { Liveblocks } from "@liveblocks/node";
-import type { AccessRole } from "../src/types";
-import { verifyGoogleCredential } from "./syncBackend.js";
+import { authorizeTeamRequest, type TeamAuthorizer, type TeamRole } from "./teamAccess.js";
 
 interface LiveblocksAuthRequest {
   method: string;
@@ -18,10 +17,34 @@ interface RequestedUser {
   name?: string;
   email?: string;
   picture?: string;
-  role?: AccessRole;
+}
+
+export type LiveblocksRoomAccess = "read" | "full";
+
+export interface LiveblocksSessionGrant {
+  email: string;
+  room: string;
+  access: LiveblocksRoomAccess;
+  userInfo: { name: string; email: string; picture: string; role: TeamRole };
+}
+
+export interface LiveblocksAuthDeps {
+  authorize: TeamAuthorizer;
+  /** Asks Liveblocks for the room token. Injected so tests never reach the network. */
+  issueToken: (grant: LiveblocksSessionGrant) => Promise<{ status: number; body: string }>;
 }
 
 const DEFAULT_ROOM = "tavern-cook-book:live-v1";
+
+const defaultDeps: LiveblocksAuthDeps = {
+  authorize: authorizeTeamRequest,
+  issueToken: async (grant) => {
+    const liveblocks = new Liveblocks({ secret: liveblocksSecret() });
+    const session = liveblocks.prepareSession(grant.email, { userInfo: grant.userInfo });
+    session.allow(grant.room, grant.access === "read" ? session.READ_ACCESS : session.FULL_ACCESS);
+    return session.authorize();
+  }
+};
 
 export function getLiveblocksHealth() {
   return {
@@ -31,7 +54,15 @@ export function getLiveblocksHealth() {
   };
 }
 
-export async function handleLiveblocksAuthRequest(request: LiveblocksAuthRequest): Promise<LiveblocksAuthResult> {
+/** Viewers may watch the shared room; anyone who may edit the Cook Book may write to it. */
+export function liveblocksAccessForRole(role: TeamRole): LiveblocksRoomAccess {
+  return role === "viewer" ? "read" : "full";
+}
+
+export async function handleLiveblocksAuthRequest(
+  request: LiveblocksAuthRequest,
+  deps: LiveblocksAuthDeps = defaultDeps
+): Promise<LiveblocksAuthResult> {
   if (request.method === "GET") {
     return json(200, getLiveblocksHealth());
   }
@@ -40,7 +71,9 @@ export async function handleLiveblocksAuthRequest(request: LiveblocksAuthRequest
     return json(405, { error: "Method not allowed." });
   }
 
-  const auth = await verifyGoogleCredential(request.headers);
+  // The role is resolved on the server from the team settings. Whatever role the request
+  // body claims is ignored.
+  const auth = await deps.authorize(request.headers, "member");
   if (!auth.ok) {
     return json(auth.status, { error: auth.error });
   }
@@ -60,19 +93,17 @@ export async function handleLiveblocksAuthRequest(request: LiveblocksAuthRequest
     return json(403, { error: "Realtime user email does not match the signed-in Google account." });
   }
 
-  const role = requestedUser.role || "viewer";
-  const liveblocks = new Liveblocks({ secret: liveblocksSecret() });
-  const session = liveblocks.prepareSession(auth.email, {
+  const result = await deps.issueToken({
+    email: auth.email,
+    room,
+    access: liveblocksAccessForRole(auth.role),
     userInfo: {
       name: requestedUser.name || auth.email,
       email: auth.email,
       picture: requestedUser.picture || "",
-      role
+      role: auth.role
     }
   });
-
-  session.allow(room, role === "viewer" ? session.READ_ACCESS : session.FULL_ACCESS);
-  const result = await session.authorize();
   return json(result.status, JSON.parse(result.body));
 }
 
@@ -86,12 +117,10 @@ function normalizeRoom(room: string) {
 function normalizeRequestedUser(value: unknown): RequestedUser {
   if (!value || typeof value !== "object") return {};
   const raw = value as Record<string, unknown>;
-  const role = raw.role === "admin" || raw.role === "editor" || raw.role === "viewer" ? raw.role : undefined;
   return {
     name: typeof raw.name === "string" ? raw.name : "",
     email: typeof raw.email === "string" ? raw.email : "",
-    picture: typeof raw.picture === "string" ? raw.picture : "",
-    role
+    picture: typeof raw.picture === "string" ? raw.picture : ""
   };
 }
 

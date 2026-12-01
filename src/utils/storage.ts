@@ -35,6 +35,7 @@ import {
 } from "./developmentBoard";
 import { normalizeAssignments, normalizeQuestCategories, normalizeTeamMembers, normalizeUserProfiles } from "./assignments";
 import { cloneDatabase, normalizeEntry, nowIso } from "./entries";
+import { normalizeGameLink } from "./gameChanges";
 import { normalizeImageFit } from "./imageFit";
 import { normalizeSpriteAnimationSlotReference } from "./spriteAnimationSlots";
 import {
@@ -497,6 +498,7 @@ const preserveEntryUserAssets = (currentEntry: LoreEntry, starterEntry: LoreEntr
     storyReferenceReviews: currentEntry.storyReferenceReviews || starterEntry.storyReferenceReviews,
     driveFolderId: currentEntry.driveFolderId || starterEntry.driveFolderId,
     driveFolderLink: currentEntry.driveFolderLink || starterEntry.driveFolderLink,
+    gameLink: currentEntry.gameLink,
     createdAt: currentEntry.createdAt || starterEntry.createdAt,
     updatedAt: starterEntry.updatedAt || currentEntry.updatedAt
   });
@@ -790,7 +792,14 @@ export const sanitizeDatabaseForPersistence = (database: LoreDatabase): LoreData
   })
 });
 
-const sanitizeEntryForPersistence = (entry: LoreEntry): LoreEntry => ({
+// The entry's link to a game item is kept only when it is well formed; no empty key is written.
+const sanitizeEntryForPersistence = (entry: LoreEntry): LoreEntry => {
+  const { gameLink: _unchecked, ...sanitized } = sanitizeEntryBodyForPersistence(entry);
+  const gameLink = normalizeGameLink(entry.gameLink);
+  return gameLink ? { ...sanitized, gameLink } : sanitized;
+};
+
+const sanitizeEntryBodyForPersistence = (entry: LoreEntry): LoreEntry => ({
   ...entry,
   fields: sanitizeLooseFieldsForPersistence(entry.fields),
   linkedStoryReferenceIds: normalizeLinkedStoryReferenceIds(entry.linkedStoryReferenceIds),

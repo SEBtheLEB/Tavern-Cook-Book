@@ -13,6 +13,7 @@
   LoreDatabase,
   LoreEntry
 } from "../types";
+import { normalizeGameLink } from "./gameChanges";
 import { extractGoogleDriveFileId, googleDriveThumbnailUrl, normalizeImageFit } from "./imageFit";
 import { normalizeSpriteAnimationSlotReference } from "./spriteAnimationSlots";
 import { normalizeLinkedStoryReferenceIds } from "./storyReferences";
@@ -931,6 +932,7 @@ export const normalizeEntry = (
     videoLinks: normalizeStringArray(rawMedia.videoLinks),
     uploadedVideos: Array.isArray(rawMedia.uploadedVideos) ? rawMedia.uploadedVideos : []
   };
+  const gameLink = normalizeGameLink(input.gameLink);
   return {
     id: input.id || `${slugify(title)}-${Math.random().toString(36).slice(2, 7)}`,
     title,
@@ -957,6 +959,7 @@ export const normalizeEntry = (
     characterRelationships: normalizeCharacterRelationships(input.characterRelationships),
     driveFolderId: typeof input.driveFolderId === "string" ? input.driveFolderId : "",
     driveFolderLink: typeof input.driveFolderLink === "string" ? input.driveFolderLink : "",
+    ...(gameLink ? { gameLink } : {}),
     createdAt,
     updatedAt: input.updatedAt || createdAt
   };

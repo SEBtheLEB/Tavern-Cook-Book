@@ -114,6 +114,14 @@ export const mainNavigation: ViewConfig[] = [
     icon: "Map"
   },
   {
+    id: "gameChanges",
+    label: "Game Changes",
+    description: "Icons, names and descriptions sent to the game, waiting for the owner's approval.",
+    tooltip:
+      "See every change sent from the Cook Book to the game: what is waiting for approval, what was accepted, and the full history.",
+    icon: "Gamepad2"
+  },
+  {
     id: "marketing",
     label: "Marketing",
     description: "Spoiler-safe descriptions, post ideas, platform-safe copy, and public lore.",

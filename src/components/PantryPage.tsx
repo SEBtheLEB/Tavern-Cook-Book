@@ -17,6 +17,7 @@ import { CustomSelect } from "./CustomSelect";
 import { DriveAwareImage } from "./DriveAwareImage";
 import { DriveImageSourceControls } from "./DriveImageSourceControls";
 import { Icon } from "./Icon";
+import { GameLinkControl } from "./GameLinkControl";
 import { ImageManagerModal, type ImageManagerSlotDraft } from "./ImageManagerModal";
 import { RepositionableImage } from "./RepositionableImage";
 import { useRealtimeCollaboration } from "./RealtimeCollaborationContext";
@@ -490,6 +491,7 @@ export function PantryPage({
                 onCancelEdit={() => setIngredientDraft(null)}
                 onSaveDraft={(draft) => saveIngredientDraft(selectedIngredient, draft)}
                 onPersistDraft={(draft) => persistIngredientDraft(selectedIngredient, draft)}
+                onSaveEntry={readOnly ? undefined : onSaveEntry}
               />
             ) : (
               <EmptyPantryDetail />
@@ -582,6 +584,7 @@ export function PantryPage({
                   setMealDraft(null);
                   onOpenEntry(entry);
                 }}
+                onSaveEntry={readOnly ? undefined : onSaveEntry}
               />
             ) : (
               <EmptyPantryDetail />
@@ -709,7 +712,8 @@ function IngredientDetail({
   onStartEdit,
   onCancelEdit,
   onSaveDraft,
-  onPersistDraft
+  onPersistDraft,
+  onSaveEntry
 }: {
   ingredient: PantryIngredient;
   ingredients: PantryIngredient[];
@@ -730,6 +734,7 @@ function IngredientDetail({
   onCancelEdit: () => void;
   onSaveDraft: (draft: IngredientDraft) => void;
   onPersistDraft: (draft: IngredientDraft) => void;
+  onSaveEntry?: (entry: LoreEntry) => void;
 }) {
   const openLocation = (location: string) => {
     const normalizedLocation = location.toLowerCase();
@@ -776,6 +781,14 @@ function IngredientDetail({
           onSave={() => onSaveDraft(draft)}
           onPersist={onPersistDraft}
           onCancel={onCancelEdit}
+        />
+      )}
+
+      {!draft && ingredient.entry && onSaveEntry && (
+        <GameLinkControl
+          entry={ingredient.entry}
+          variant="plain"
+          onChangeLink={(gameLink) => onSaveEntry({ ...ingredient.entry!, gameLink })}
         />
       )}
 
@@ -904,7 +917,8 @@ function MealDetail({
   onStartEdit,
   onCancelEdit,
   onSaveDraft,
-  onSaveAndOpen
+  onSaveAndOpen,
+  onSaveEntry
 }: {
   meal: PantryMeal;
   ingredients: PantryIngredient[];
@@ -919,6 +933,7 @@ function MealDetail({
   onCancelEdit: () => void;
   onSaveDraft: (draft: MealDraft) => void;
   onSaveAndOpen: (draft: MealDraft) => void;
+  onSaveEntry?: (entry: LoreEntry) => void;
 }) {
   const saveAndOpen = () => {
     if (!readOnly && meal.entry.fields?.pantryVirtual) {
@@ -967,6 +982,14 @@ function MealDetail({
           onChange={onDraftChange}
           onSave={() => onSaveDraft(draft)}
           onCancel={onCancelEdit}
+        />
+      )}
+
+      {!draft && !meal.entry.fields?.pantryVirtual && onSaveEntry && (
+        <GameLinkControl
+          entry={meal.entry}
+          variant="plain"
+          onChangeLink={(gameLink) => onSaveEntry({ ...meal.entry, gameLink })}
         />
       )}
 
