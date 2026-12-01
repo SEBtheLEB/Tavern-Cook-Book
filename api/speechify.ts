@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { refuseUnsafeRequest } from "../server/httpIo.js";
 import { getSpeechifyHealth, handleSpeechifyPost, listSpeechifyVoices } from "../server/speechifyBackend.js";
 
 export default async function handler(request: IncomingMessage, response: ServerResponse) {
@@ -17,6 +18,8 @@ export default async function handler(request: IncomingMessage, response: Server
     sendJson(response, 405, { error: "Method not allowed." });
     return;
   }
+  // Calls that change something: a foreign `Origin` is 403, a body that is not JSON is 415.
+  if (refuseUnsafeRequest(request, response)) return;
 
   let body: unknown;
   try {

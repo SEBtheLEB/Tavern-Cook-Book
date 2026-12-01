@@ -19,12 +19,17 @@ export const CHANGE_SOURCE_ID = "tavern-cook-book";
 export const CHANGE_SOURCE_NAME = "The Tavern Cook Book";
 export const DEFAULT_CHANGE_PROJECTS = ["tales-of-the-tavern"];
 export const NOT_SET_UP_ERROR = "Game changes are not set up yet.";
+export const NO_CATALOGUE_ERROR = "The game's item list hasn't been published from STL Workshop yet.";
 
 export const MAX_BLOB_BYTES = 3 * 1024 * 1024;
 export const MAX_CHANGES_PER_REQUEST = 8;
 export const MAX_TITLE_LENGTH = 160;
 export const MAX_SUMMARY_LENGTH = 2000;
 export const MAX_FIELD_VALUE_LENGTH = 4000;
+/** Fields one `json-fields` change may set (and name in `base`). */
+export const MAX_FIELDS_PER_CHANGE = 16;
+/** The `changes` of one proposal, as JSON. Text changes are small; files travel as blobs. */
+export const MAX_CHANGES_BYTES = 64 * 1024;
 export const MAX_PATH_LENGTH = 400;
 export const MAX_CATALOGUE_BYTES = 3 * 1024 * 1024;
 export const DEFAULT_LIST_LIMIT = 200;
@@ -224,9 +229,17 @@ const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const REQUEST_ID_PATTERN = /^cr_[A-Za-z0-9_-]{20,64}$/;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 const ACCOUNT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
+// What a catalogue target may list (Workshop publishes these).
 const FIELD_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_.-]{0,99}$/;
+// What a proposal may set: a plain identifier, so a field name can never be a path into the document.
+const PROPOSED_FIELD_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 const FORBIDDEN_FIELD_NAMES = new Set(["__proto__", "prototype", "constructor"]);
 const FORBIDDEN_PATH_SEGMENTS = new Set([".stl", ".git", "node_modules", "builds"]);
+// A proposed path is plain ASCII: no `~` (8.3 short names, home folders) and no look-alike dots or slashes.
+const PROPOSED_SEGMENT_PATTERN = /^[A-Za-z0-9 _.()+-]+$/;
+// Names Windows gives to devices, with or without an extension ("NUL", "con.png", "LPT1.item.json").
+const WINDOWS_DEVICE_NAME_PATTERN = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+const PROJECT_MANIFEST_NAME = "stl.project.json";
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 // ---------------------------------------------------------------------------------------
@@ -277,7 +290,14 @@ export async function handleChangesRequest(request: ChangesHttpRequest, deps: Ch
         const sha256 = sha256Value(url.searchParams.get("sha256"), "sha256");
         const etag = `"${sha256}"`;
         const headers = blobHeaders(etag);
-        if (ifNoneMatch(request.headers) === etag) return { status: 304, raw: Buffer.alloc(0), headers };
+        // The caller is a signed-in member by now (checked above). "Not modified" is only ever
+        // said about a file that is stored: a 304 for an unknown hash would vouch for nothing.
+        if (ifNoneMatch(request.headers) === etag) {
+          if (!(await store.hasBlobs(project, [sha256])).includes(sha256)) {
+            throw new ChangeRequestError(404, "That file is not stored here.");
+          }
+          return { status: 304, raw: Buffer.alloc(0), headers };
+        }
         const blob = await store.getBlob(project, sha256);
         if (!blob) throw new ChangeRequestError(404, "That file is not stored here.");
         return { status: 200, raw: blob.data, headers: { ...headers, "Content-Type": servedMediaType(blob.mediaType) } };
@@ -344,7 +364,8 @@ function requireStore(store: ChangeStore | null): ChangeStore {
 function blobHeaders(etag: string): Record<string, string> {
   return {
     ETag: etag,
-    "Cache-Control": "private, max-age=31536000, immutable",
+    // Kept by the caller's own browser only, and checked with this server (sign-in included) before every reuse.
+    "Cache-Control": "private, no-cache",
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy": "default-src 'none'; sandbox"
   };
@@ -434,6 +455,14 @@ async function proposeChange(
   if (!title) throw new ChangeRequestError(400, "Give the change a title.");
   const summary = text(draft.summary, MAX_SUMMARY_LENGTH, "The summary");
   const changes = validateChanges(draft.changes);
+  if (Buffer.byteLength(JSON.stringify(changes), "utf8") > MAX_CHANGES_BYTES) {
+    throw new ChangeRequestError(413, "The changes in this request are larger than 64 KB. Send shorter text or fewer changes.");
+  }
+
+  // Changes are only taken for what the game project declares, so there is nothing to propose
+  // against until Workshop has published its item list.
+  const catalogue = await store.getCatalogue(project);
+  if (!catalogue) throw new ChangeRequestError(409, NO_CATALOGUE_ERROR);
 
   // Every proposed file must already be uploaded; its size and type come from the stored copy.
   const blobs = new Map<string, StoredBlob>();
@@ -447,13 +476,10 @@ async function proposeChange(
     }
   }
 
-  const catalogue = await store.getCatalogue(project);
-  if (catalogue) {
-    for (const change of changes) {
-      const blob = change.kind === "file" ? blobs.get(change.sha256) : undefined;
-      const problem = targetProblem(change, catalogue.targets, blob ? readPngSize(blob.data) : null);
-      if (problem) throw new ChangeRequestError(400, problem);
-    }
+  for (const change of changes) {
+    const blob = change.kind === "file" ? blobs.get(change.sha256) : undefined;
+    const problem = targetProblem(change, catalogue.targets, blob ? readPngSize(blob.data) : null);
+    if (problem) throw new ChangeRequestError(400, problem);
   }
 
   const stamp = at.toISOString();
@@ -478,18 +504,43 @@ async function proposeChange(
   };
   await store.insertRequest(request);
 
-  // An older pending request for any of the same files or documents is replaced by this one.
+  // Of the pending requests for the same file or document, only the newest stays pending. This
+  // request is already stored, so of two proposals made at the same moment at least one sees the
+  // other here, and both apply the same rule: the older one (`isOlderRequest`) is replaced,
+  // whichever call notices. Neither can replace the other "both ways".
   const keys = new Set(changeKeys(request));
   const superseded: string[] = [];
+  let replacedBy: ChangeRequest | null = null;
   const pending = await store.listRequests(project, { states: ["pending"], limit: 1000 });
-  for (const older of pending) {
-    if (older.id === request.id || !changeKeys(older).some((key) => keys.has(key))) continue;
-    const next = applyTransition(older, { type: "supersede", by: request.id }, caller, at);
-    // If someone decided the older request in the meantime, their decision stands.
-    if (await store.updateRequest(next, older.revision)) superseded.push(older.id);
+  for (const other of pending) {
+    if (other.id === request.id || !changeKeys(other).some((key) => keys.has(key))) continue;
+    if (isOlderRequest(other, request)) {
+      const next = applyTransition(other, { type: "supersede", by: request.id }, author, at);
+      // If someone decided the older request in the meantime, their decision stands.
+      if (await store.updateRequest(next, other.revision)) superseded.push(other.id);
+    } else if (!replacedBy || isOlderRequest(replacedBy, other)) {
+      replacedBy = other;
+    }
+  }
+
+  if (replacedBy) {
+    // A newer proposal for the same file or document is already pending: this one gives way to it.
+    const next = applyTransition(request, { type: "supersede", by: replacedBy.id }, replacedBy.author, at);
+    if (await store.updateRequest(next, request.revision)) return { request: next, superseded };
+    // The newer proposal's own call got here first.
+    return { request: await store.getRequest(project, request.id) || request, superseded };
   }
 
   return { request, superseded };
+}
+
+/**
+ * True when `left` was proposed before `right`: an earlier `createdAt`, and for two made in the
+ * same millisecond the lower id. A total order, so two calls always agree on which one is older.
+ */
+export function isOlderRequest(left: Pick<ChangeRequest, "createdAt" | "id">, right: Pick<ChangeRequest, "createdAt" | "id">): boolean {
+  if (left.createdAt !== right.createdAt) return left.createdAt < right.createdAt;
+  return left.id < right.id;
 }
 
 /** `kind:path` for each change, lower-cased because Workshop projects live on case-insensitive disks. */
@@ -559,10 +610,12 @@ function fieldValues(value: unknown, allowNull: boolean, label: string): Record<
   const source = record(value);
   if (!source) throw new ChangeRequestError(400, `${label} are not readable.`);
   const names = Object.keys(source);
-  if (names.length > 50) throw new ChangeRequestError(400, `${label} list too many fields.`);
+  if (names.length > MAX_FIELDS_PER_CHANGE) {
+    throw new ChangeRequestError(400, `${label} list more than ${MAX_FIELDS_PER_CHANGE} fields.`);
+  }
   const result: Record<string, FieldValue | null> = {};
   for (const name of names) {
-    if (!FIELD_NAME_PATTERN.test(name) || FORBIDDEN_FIELD_NAMES.has(name)) {
+    if (!PROPOSED_FIELD_NAME_PATTERN.test(name) || FORBIDDEN_FIELD_NAMES.has(name)) {
       throw new ChangeRequestError(400, `${label} use a field name that is not allowed.`);
     }
     const entry = source[name];
@@ -605,6 +658,10 @@ function readSubject(value: unknown): ChangeRequest["subject"] {
  * "" when `path` is a well-formed project-relative path, otherwise the reason it is refused.
  * Forward slashes, no `..`, no absolute paths, no drive letters or colons, never inside
  * `.stl`, `.git`, `node_modules` or `Builds`.
+ *
+ * A proposed path (not a target pattern) is stricter still: every folder and file name is made
+ * of `A-Z a-z 0-9`, space and `_ . ( ) + -` only, is not a Windows device name (`NUL`,
+ * `con.png`) and is not the project manifest `stl.project.json`.
  */
 export function projectPathProblem(path: string, options: { glob?: boolean } = {}): string {
   const what = options.glob ? "A target pattern" : "A file path";
@@ -621,6 +678,11 @@ export function projectPathProblem(path: string, options: { glob?: boolean } = {
     if (segment === "." || segment === "..") return `${what} may not step outside the project.`;
     if (segment !== segment.trim() || segment.endsWith(".")) return `${what} has a folder or file name that is not allowed.`;
     if (FORBIDDEN_PATH_SEGMENTS.has(segment.toLowerCase())) return `${what} points into a folder that game changes may not touch.`;
+    if (options.glob) continue;
+    if (!PROPOSED_SEGMENT_PATTERN.test(segment)) return `${what} contains characters that are not allowed.`;
+    // Windows reads "NUL", "nul.png" and "NUL .txt" as the device, whatever follows the first dot.
+    if (WINDOWS_DEVICE_NAME_PATTERN.test(segment.split(".")[0].trimEnd())) return `${what} has a folder or file name that is not allowed.`;
+    if (segment.toLowerCase() === PROJECT_MANIFEST_NAME) return `${what} points at the project file, which game changes may not touch.`;
   }
   return "";
 }

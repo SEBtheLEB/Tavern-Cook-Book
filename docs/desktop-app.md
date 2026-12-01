@@ -36,7 +36,7 @@ Google sign-in does not work inside an app window, so it happens in your browser
 3. You sign in there. The page checks you are on the team, then returns the Google credential to the receiver.
 4. The app checks the credential (issuer, the Cook Book's Google client, a verified email, not expired) and hands it to its page, which creates the normal Cook Book session with `POST /api/session`, exactly like the website.
 
-The receiver answers one request on its own unguessable path, only when addressed as `127.0.0.1`, and closes after that or after ten minutes. The credential is held in memory for that one hand-over and is never written to disk. **Reconnect Google in Browser** (the "secure session paused" dialog) works the same way.
+The receiver takes the credential from one request on its own unguessable path, only when addressed as `127.0.0.1`. It answers that request with a redirect to `<that address>/done`, which has no credential in it, so the address your browser shows, reloads and keeps in its history is the closing page's and not the one that carried the credential. The closing page ("Signed in to The Tavern Cook Book", or why sign-in was not completed) is shown once; then the receiver closes. It also closes 15 seconds after the credential arrived if the browser never asks for that page, or after ten minutes if nobody comes back at all. The credential is held in memory for that one hand-over and is never written to disk. **Reconnect Google in Browser** (the "secure session paused" dialog) works the same way.
 
 ## STL Launcher sign-on
 
@@ -258,7 +258,7 @@ Every start that loads the page also checks: the stand-in page loaded, `window.s
 `npm test`, no network:
 
 - `tests/stl-signon.test.ts`: the ticket exchange (accepted, wrong audience, expired, wrong issuer, not configured, the service down or refusing), linking (a verified team email is linked at once, `needsLink` otherwise, the link token's round trip, alteration and expiry, `mode=link` needing a signed-in team member, an account already linked to someone else, an admin removing a link), the session carrying `accountId`, and the rate limit.
-- `tests/desktop-shell.test.ts`: the shell's own rules with plain Node: which address is shown, where the window may go, what may be opened in the browser, the Launcher's variables being removed, and the loopback receiver (one request, its own path, the credential checks, the time-out).
+- `tests/desktop-shell.test.ts`: the shell's own rules with plain Node: which address is shown, where the window may go, what may be opened in the browser, the Launcher's variables being removed, and the loopback receiver (one credential request, its own path, the redirect to the credential-free closing page, the credential checks, the time-outs).
 - `tests/desktop-runtime.test.ts`: how the web app tells a browser, STL Workshop and the desktop app apart.
 - `tests/speechify-access.test.ts`: narration is for team members.
 

@@ -199,3 +199,46 @@ test("DELETE /api/session clears the cookie", async () => {
   assert.equal(result.status, 200);
   assert.match(result.setCookie || "", /Max-Age=0/);
 });
+
+test("the development secret signs nothing in production or on Vercel", async () => {
+  const { isSessionConfigured } = await import("../server/authSession.js");
+  const names = ["TAVERN_SESSION_SECRET", "NODE_ENV", "VERCEL"] as const;
+  const saved = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+  const withEnv = (values: Partial<Record<typeof names[number], string>>) => {
+    for (const name of names) {
+      if (values[name] === undefined) delete process.env[name];
+      else process.env[name] = values[name];
+    }
+  };
+  try {
+    // Local development: the built-in secret keeps sessions working without any setup.
+    withEnv({});
+    assert.equal(isSessionConfigured(), true);
+    const local = createSessionToken(EDITOR).token;
+    assert.equal(readSessionToken(local)?.email, EDITOR);
+    withEnv({ NODE_ENV: "development" });
+    assert.equal(isSessionConfigured(), true);
+
+    // Any deployment without its own secret has no sessions at all, and a token signed with
+    // the public development secret is worth nothing there.
+    for (const deployed of [{ NODE_ENV: "production" }, { VERCEL: "1" }, { VERCEL: "1", NODE_ENV: "development" }, { VERCEL: "1", NODE_ENV: "production" }]) {
+      withEnv(deployed);
+      const label = JSON.stringify(deployed);
+      assert.equal(isSessionConfigured(), false, label);
+      assert.equal(readSessionToken(local), null, label);
+      assert.equal(readSession({ cookie: "tavern_session=anything.at-all" }), null, label);
+      assert.throws(() => createSessionToken(EDITOR), /TAVERN_SESSION_SECRET/, label);
+      assert.throws(() => createSessionCookie(EDITOR), /TAVERN_SESSION_SECRET/, label);
+      assert.deepEqual(await session("GET", { authorization: `Bearer ${local}` }), { status: 503, body: { ok: false, error: "Secure Cookbook sessions are not configured." } }, label);
+      assert.equal((await verifyRequestIdentity({ authorization: `Bearer ${local}` })).ok, false, label);
+    }
+
+    // With its own secret a Vercel deployment works, and still refuses the development token.
+    withEnv({ VERCEL: "1", NODE_ENV: "production", TAVERN_SESSION_SECRET: TEST_SESSION_SECRET });
+    assert.equal(isSessionConfigured(), true);
+    assert.equal(readSessionToken(createSessionToken(EDITOR).token)?.email, EDITOR);
+    assert.equal(readSessionToken(local), null);
+  } finally {
+    withEnv(saved as Partial<Record<typeof names[number], string>>);
+  }
+});

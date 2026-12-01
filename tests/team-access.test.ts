@@ -167,3 +167,83 @@ test("an unreadable team list is a 503, not a refusal", async () => {
     error: ACCESS_UNCHECKED_ERROR
   });
 });
+
+test("an email missing from the cached list is looked up again before it is refused", async () => {
+  let reads = 0;
+  let clock = 1_000_000;
+  let payload: unknown = { accessUsers: [{ email: EDITOR, role: "editor", label: "Edie Editor" }] };
+  const access = createTeamAccess({ readSettings: async () => { reads += 1; return payload; }, now: () => clock });
+
+  // This instance read the list a moment ago...
+  assert.equal((await access.resolve(EDITOR)).role, "editor");
+  assert.equal(reads, 1);
+  // ...then an admin added a member through another instance. Their first call here is not refused.
+  payload = { accessUsers: [{ email: EDITOR, role: "editor" }, { email: VIEWER, role: "viewer", label: "Vic Viewer" }] };
+  clock += 1_000;
+  assert.deepEqual(await access.resolve(VIEWER), { role: "viewer", label: "Vic Viewer", checked: true });
+  assert.equal(reads, 2, "one more read, because the cached list did not have them");
+  // The list read for them is the cached list now.
+  assert.equal((await access.resolve(VIEWER)).role, "viewer");
+  assert.equal((await access.resolve(EDITOR)).role, "editor");
+  assert.equal(reads, 2);
+
+  // Through authorizeTeamIdentity the same: allowed, not "not on the team".
+  payload = { accessUsers: [{ email: EDITOR, role: "editor" }, { email: VIEWER, role: "viewer" }, { email: FREELANCER, role: "freelancer" }] };
+  clock += 6_000;
+  assert.equal((await authorizeTeamIdentity({ email: FREELANCER }, "edit", access)).ok, true);
+  assert.equal(reads, 3);
+});
+
+test("a stranger causes at most one extra read every five seconds", async () => {
+  let reads = 0;
+  let clock = 1_000_000;
+  const access = createTeamAccess({ readSettings: async () => { reads += 1; return teamSettingsPayload(); }, now: () => clock });
+
+  // A list that was just read is the answer: no second read for the same question.
+  assert.deepEqual(await access.resolve(STRANGER), { role: null, label: "", checked: true });
+  assert.equal(reads, 1);
+
+  // From the cache: one re-read, then none however often they ask.
+  clock += 100;
+  assert.equal((await access.resolve(STRANGER)).role, null);
+  assert.equal(reads, 2);
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    clock += 90;
+    assert.equal((await access.resolve(attempt % 2 ? STRANGER : `someone-${attempt}@elsewhere.test`)).role, null);
+  }
+  assert.equal(reads, 2, "4.5 seconds of asking, by any number of strangers, read nothing");
+  assert.deepEqual(await authorizeTeamIdentity({ email: STRANGER }, "member", access), { ok: false, status: 403, error: NOT_A_MEMBER_ERROR });
+  assert.equal(reads, 2);
+
+  // Five seconds after the last such read, one more.
+  clock += 500;
+  assert.equal((await access.resolve(STRANGER)).role, null);
+  assert.equal(reads, 3);
+  await Promise.all(Array.from({ length: 20 }, () => access.resolve(STRANGER)));
+  assert.equal(reads, 3);
+
+  // Members never cause one, and the bound is adjustable.
+  clock += 10_000;
+  assert.equal((await access.resolve(EDITOR)).role, "editor");
+  assert.equal(reads, 3);
+  const eager = createTeamAccess({ readSettings: async () => { reads += 1; return teamSettingsPayload(); }, now: () => clock, missRefreshMs: 0 });
+  reads = 0;
+  await eager.resolve(STRANGER);
+  await eager.resolve(STRANGER);
+  await eager.resolve(STRANGER);
+  assert.equal(reads, 3, "the first read, then one for each miss from the cache");
+});
+
+test("when the re-read fails, the cached list still answers", async () => {
+  let failing = false;
+  let clock = 0;
+  const access = createTeamAccess({
+    readSettings: async () => { if (failing) throw new Error("down"); return teamSettingsPayload(); },
+    now: () => clock
+  });
+  assert.equal((await access.resolve(EDITOR)).role, "editor");
+  failing = true;
+  clock += 1_000;
+  assert.deepEqual(await access.resolve(STRANGER), { role: null, label: "", checked: true }, "refused on the list that was read a second ago");
+  assert.equal((await access.resolve(EDITOR)).role, "editor");
+});

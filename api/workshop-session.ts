@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { refuseUnsafeRequest } from "../server/httpIo.js";
 import { handleSessionRequest } from "../server/sessionBackend.js";
 
 /**
@@ -18,6 +19,8 @@ export default async function handler(request: IncomingMessage, response: Server
     response.end(JSON.stringify({ ok: false, error: "Method not allowed." }));
     return;
   }
+  // A foreign `Origin` is 403, a body that is not JSON is 415. Workshop sends `{}` as JSON or nothing.
+  if (refuseUnsafeRequest(request, response)) return;
   const result = await handleSessionRequest({
     method: "POST",
     url: "/api/session?mode=desktop",

@@ -4,7 +4,9 @@
 // the Cook Book's sign-in page already returns to: http://127.0.0.1:<port>/stl-workshop/auth/<nonce>
 // (src/utils/desktopShell.ts isAllowedDesktopReturnUrl). The app checks the credential's issuer,
 // audience, verified email and expiry; the backend still verifies the signature. The credential is
-// handed to the page in memory and never written to disk.
+// handed to the page in memory and never written to disk. The browser is sent straight on from the
+// address that carried the credential to one that carries nothing (`<path>/done`), so the credential
+// is not what the tab shows, reloads or keeps in its history.
 const http = require('node:http');
 const crypto = require('node:crypto');
 
@@ -37,36 +39,60 @@ const PAGE = (title, body) => '<!doctype html><html><head><meta charset="utf-8">
   + '<main style="max-width:440px;border:1px solid rgba(126,82,28,.36);border-radius:18px;background:#fff8e2;padding:28px 30px;text-align:center;box-shadow:0 24px 70px rgba(64,35,12,.28)">'
   + '<h1 style="font-size:20px;margin:0 0 10px">' + escapeHtml(title) + '</h1><p style="margin:0;color:#6f4314;font-family:Segoe UI,sans-serif;font-size:14px">' + escapeHtml(body) + '</p></main></body></html>';
 
+const PAGE_HEADERS = Object.freeze({ 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' });
+
 /**
  * Starts a receiver on a free loopback port. Resolves `{returnUrl, close}` once it listens.
- * It answers exactly one request, on its own unguessable path, and then closes; `onCredential`
- * and `onError` run at most once between them.
+ * It takes the credential from exactly one request, on its own unguessable path, and answers that
+ * request with a redirect to `<path>/done`, an address with no credential in it. That page is
+ * shown once (or not at all, after `doneWaitMs`) and then the receiver closes. `onCredential` and
+ * `onError` run at most once between them.
  */
-async function startReceiver({ signIn = GOOGLE_SIGN_IN, onCredential, onError, timeoutMs = 10 * 60 * 1000, now = Date.now } = {}) {
+async function startReceiver({ signIn = GOOGLE_SIGN_IN, onCredential, onError, timeoutMs = 10 * 60 * 1000, doneWaitMs = 15 * 1000, now = Date.now } = {}) {
   const nonce = crypto.randomBytes(24).toString('base64url');
   const pathname = '/stl-workshop/auth/' + nonce;
+  const donePath = pathname + '/done';
   let done = false;
+  // The page waiting at `donePath` once the credential address has been used.
+  let outcome = null;
+  let doneTimer = null;
   const server = http.createServer((request, response) => {
     let url;
     try { url = new URL(request.url, 'http://127.0.0.1'); } catch { url = null; }
-    // Only this path, only once, and only when addressed as 127.0.0.1 (no other name may reach it).
-    if (done || request.method !== 'GET' || !url || url.pathname !== pathname || request.headers.host !== '127.0.0.1:' + server.address().port) {
+    // Only when addressed as 127.0.0.1 (no other name may reach it).
+    const addressed = request.method === 'GET' && url && request.headers.host === '127.0.0.1:' + server.address().port;
+    if (addressed && outcome && url.pathname === donePath) {
+      const page = outcome;
+      outcome = null;
+      response.writeHead(page.status, PAGE_HEADERS);
+      response.end(page.html);
+      close();
+      return;
+    }
+    // Only this path, and only once.
+    if (done || !addressed || url.pathname !== pathname) {
       response.writeHead(404, { 'content-type': 'text/plain' });
       response.end('Not found.');
       return;
     }
     done = true;
+    let credential = null;
+    let failure = null;
     try {
       const token = url.searchParams.get(signIn.credentialParam) || '';
-      const claims = credentialClaims(token, signIn, now());
-      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' });
-      response.end(PAGE('Signed in to The Tavern Cook Book', 'You can close this tab and return to the app.'));
-      onCredential?.({ token, ...claims });
+      credential = { token, ...credentialClaims(token, signIn, now()) };
+      outcome = { status: 200, html: PAGE('Signed in to The Tavern Cook Book', 'You can close this tab and return to the app.') };
     } catch (error) {
-      response.writeHead(400, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-      response.end(PAGE('Sign-in was not completed', error.message));
-      onError?.(error);
-    } finally { close(); }
+      failure = error;
+      outcome = { status: 400, html: PAGE('Sign-in was not completed', error.message) };
+    }
+    // This address has the credential in it. The browser is sent on at once, so what it shows,
+    // reloads and remembers is the address of the page that follows.
+    response.writeHead(303, { location: donePath, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'content-length': '0' });
+    response.end();
+    doneTimer = setTimeout(close, doneWaitMs);
+    doneTimer.unref();
+    if (credential) onCredential?.(credential); else onError?.(failure);
   });
   const timer = setTimeout(() => {
     if (done) return;
@@ -77,6 +103,8 @@ async function startReceiver({ signIn = GOOGLE_SIGN_IN, onCredential, onError, t
   timer.unref();
   function close() {
     clearTimeout(timer);
+    clearTimeout(doneTimer);
+    outcome = null;
     setImmediate(() => { server.closeAllConnections?.(); server.close(); });
   }
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });

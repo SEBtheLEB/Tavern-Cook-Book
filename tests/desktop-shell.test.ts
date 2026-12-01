@@ -191,13 +191,13 @@ function googleCredential(overrides: Record<string, unknown> = {}) {
   return `${encode({ alg: "RS256", typ: "JWT" })}.${encode(body)}.c2lnbmF0dXJl`;
 }
 
-function get(url: string, host?: string): Promise<{ status: number; body: string }> {
+function get(url: string, host?: string): Promise<{ status: number; body: string; location: string }> {
   return new Promise((resolve, reject) => {
     const target = new URL(url);
     const request = http.request({ host: target.hostname, port: target.port, path: target.pathname + target.search, method: "GET", headers: host ? { Host: host } : {} }, (response) => {
       let body = "";
       response.on("data", (chunk) => { body += chunk; });
-      response.on("end", () => resolve({ status: response.statusCode || 0, body }));
+      response.on("end", () => resolve({ status: response.statusCode || 0, body, location: String(response.headers.location || "") }));
     });
     request.on("error", reject);
     request.end();
@@ -239,15 +239,28 @@ test("the receiver answers one request on its own path and hands the credential 
     assert.equal((await get(`${receiver.returnUrl}?credential=${credential}`, `localhost:${port}`)).status, 404);
     assert.equal(received.length, 0);
 
-    const done = await get(`${receiver.returnUrl}?credential=${credential}`);
+    // The address with the credential in it shows nothing: the browser is sent on to one without it.
+    const back = await get(`${receiver.returnUrl}?credential=${credential}`);
+    assert.equal(back.status, 303);
+    assert.equal(back.location, `${new URL(receiver.returnUrl).pathname}/done`);
+    assert.doesNotMatch(back.location, /credential|\?|eyJ/, "the address the browser keeps carries no credential");
+    assert.equal(back.body, "");
+    assert.deepEqual(received.map(({ token, email }) => ({ token, email })), [{ token: credential, email: "editor@team.test" }]);
+
+    // One time only: the same address no longer answers, even while the closing page waits.
+    const again = await get(`${receiver.returnUrl}?credential=${credential}`).catch(() => ({ status: 0, body: "", location: "" }));
+    assert.equal(again.status, 404);
+    assert.equal((await get(`http://127.0.0.1:${port}${back.location}`, `localhost:${port}`)).status, 404, "the closing page is not answered under another name either");
+
+    const done = await get(`http://127.0.0.1:${port}${back.location}`);
     assert.equal(done.status, 200);
     assert.match(done.body, /Signed in to The Tavern Cook Book/);
     assert.doesNotMatch(done.body, new RegExp(credential.split(".")[1]), "the page does not echo the credential");
-    assert.deepEqual(received.map(({ token, email }) => ({ token, email })), [{ token: credential, email: "editor@team.test" }]);
 
-    // One time only: the same address no longer answers.
-    const again = await get(`${receiver.returnUrl}?credential=${credential}`).catch(() => ({ status: 0, body: "" }));
-    assert.notEqual(again.status, 200);
+    // The closing page is shown once, and then the receiver is gone.
+    const after = await get(`http://127.0.0.1:${port}${back.location}`).catch(() => ({ status: 0, body: "", location: "" }));
+    assert.notEqual(after.status, 200);
+    assert.notEqual((await get(`${receiver.returnUrl}?credential=${credential}`).catch(() => ({ status: 0, body: "", location: "" }))).status, 303);
     assert.equal(received.length, 1);
     assert.deepEqual(errors, []);
   } finally {
@@ -261,7 +274,11 @@ test("a credential that fails the checks is not handed to the page", async () =>
     const errors: string[] = [];
     const receiver = await startReceiver({ onCredential: (value: unknown) => received.push(value), onError: (error: Error) => errors.push(error.message), now: () => NOW });
     try {
-      const answer = await get(`${receiver.returnUrl}?credential=${googleCredential(overrides)}`);
+      // A refused credential leaves the address bar and the history the same way.
+      const back = await get(`${receiver.returnUrl}?credential=${googleCredential(overrides)}`);
+      assert.equal(back.status, 303);
+      assert.doesNotMatch(back.location, /credential|\?|eyJ/);
+      const answer = await get(`${new URL(receiver.returnUrl).origin}${back.location}`);
       assert.equal(answer.status, 400);
       assert.match(answer.body, /Sign-in was not completed/);
       assert.deepEqual(received, []);
@@ -276,7 +293,17 @@ test("a credential that fails the checks is not handed to the page", async () =>
   const abandoned = await startReceiver({ onCredential: () => assert.fail("no credential was sent"), onError: (error: Error) => errors.push(error.message), timeoutMs: 30 });
   await new Promise((resolve) => setTimeout(resolve, 120));
   assert.deepEqual(errors, ["Sign-in timed out. Start the sign-in again."]);
-  assert.equal((await get(`${abandoned.returnUrl}?credential=${googleCredential()}`).catch(() => ({ status: 0, body: "" }))).status === 200, false);
+  const late = await get(`${abandoned.returnUrl}?credential=${googleCredential()}`).catch(() => ({ status: 0, body: "", location: "" }));
+  assert.equal(late.status === 200 || late.status === 303, false);
+
+  // The browser never follows the redirect: the receiver still closes on its own.
+  const unfollowed = await startReceiver({ onCredential: () => {}, onError: (error: Error) => errors.push(error.message), now: () => NOW, doneWaitMs: 30 });
+  const sentOn = await get(`${unfollowed.returnUrl}?credential=${googleCredential()}`);
+  assert.equal(sentOn.status, 303);
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  const gone = await get(`${new URL(unfollowed.returnUrl).origin}${sentOn.location}`).catch(() => ({ status: 0, body: "", location: "" }));
+  assert.equal(gone.status, 0, "nothing is listening any more");
+  assert.equal(errors.length, 1, "and that was not an error");
 });
 
 // ---- Window bounds -----------------------------------------------------------------------------

@@ -1,7 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { refuseUnsafeRequest } from "../server/httpIo.js";
 import { handleLiveblocksAuthRequest } from "../server/liveblocksAuthBackend.js";
 
 export default async function handler(request: IncomingMessage, response: ServerResponse) {
+  // Calls that change something: a foreign `Origin` is 403, a body that is not JSON is 415.
+  if (refuseUnsafeRequest(request, response)) return;
+
   let body: unknown = {};
   if (request.method === "POST") {
     try {

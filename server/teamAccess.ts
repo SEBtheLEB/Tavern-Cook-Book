@@ -37,6 +37,8 @@ export interface TeamAccessOptions {
   readSettings: () => Promise<unknown>;
   ttlMs?: number;
   staleMs?: number;
+  /** The shortest time between two re-reads made because an email was not on the cached list. */
+  missRefreshMs?: number;
   now?: () => number;
 }
 
@@ -62,6 +64,7 @@ export const ACCESS_UNCHECKED_ERROR = "Team access could not be checked right no
 const ROLE_ORDER: Record<TeamRole, number> = { viewer: 0, freelancer: 1, editor: 2, admin: 3 };
 const DEFAULT_TTL_MS = 30_000;
 const DEFAULT_STALE_MS = 10 * 60_000;
+const DEFAULT_MISS_REFRESH_MS = 5_000;
 
 export function normalizeTeamRole(value: unknown, fallback: TeamRole = "viewer"): TeamRole {
   if (value === "admin" || value === "editor" || value === "freelancer" || value === "viewer") return value;
@@ -126,27 +129,36 @@ export function resolveRoleFromSettings(email: string, settingsPayload: unknown)
   return findTeamUser(email, settingsPayload)?.role || null;
 }
 
+interface TeamListRead {
+  payload: unknown;
+  checked: boolean;
+  fromCache: boolean;
+}
+
 /** A role resolver with a short cache over an injected settings reader. */
 export function createTeamAccess(options: TeamAccessOptions): TeamAccess {
   const ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
   const staleMs = options.staleMs ?? DEFAULT_STALE_MS;
+  const missRefreshMs = options.missRefreshMs ?? DEFAULT_MISS_REFRESH_MS;
   const now = options.now ?? Date.now;
   let cached: { at: number; payload: unknown } | null = null;
-  let pending: Promise<{ payload: unknown; checked: boolean }> | null = null;
+  let pending: Promise<TeamListRead> | null = null;
+  let lastMissRefreshAt = Number.NEGATIVE_INFINITY;
 
-  const load = async (): Promise<{ payload: unknown; checked: boolean }> => {
-    if (cached && now() - cached.at < ttlMs) return { payload: cached.payload, checked: true };
+  /** `fromCache` is true when no read was made for this answer. `force` skips the cache. */
+  const load = async (force = false): Promise<TeamListRead> => {
+    if (!force && cached && now() - cached.at < ttlMs) return { payload: cached.payload, checked: true, fromCache: true };
     if (!pending) {
       pending = (async () => {
         try {
           const payload = await options.readSettings();
           cached = { at: now(), payload: payload ?? null };
-          return { payload: cached.payload, checked: true };
+          return { payload: cached.payload, checked: true, fromCache: false };
         } catch {
           // A short outage keeps the last list that was read; with nothing to fall back on,
           // only the built-in users are known and the answer is marked as unchecked.
-          if (cached && now() - cached.at < staleMs) return { payload: cached.payload, checked: true };
-          return { payload: null, checked: false };
+          if (cached && now() - cached.at < staleMs) return { payload: cached.payload, checked: true, fromCache: false };
+          return { payload: null, checked: false, fromCache: false };
         } finally {
           pending = null;
         }
@@ -164,9 +176,17 @@ export function createTeamAccess(options: TeamAccessOptions): TeamAccess {
         const label = cached ? findTeamUser(normalized, cached.payload)?.label : "";
         return { role: "admin", label: label || DEFAULT_ACCESS_USERS[0].label, checked: true };
       }
-      const { payload, checked } = await load();
-      const user = findTeamUser(normalized, payload);
-      return { role: user?.role || null, label: user?.label || "", checked };
+      let list = await load();
+      let user = findTeamUser(normalized, list.payload);
+      // "Not on the team" from a cached list may be out of date: a member added a moment ago
+      // through another instance is not in it yet. Read the list again before refusing, but at
+      // most once per `missRefreshMs`, so a stranger cannot cause a read with every request.
+      if (!user && list.fromCache && now() - lastMissRefreshAt >= missRefreshMs) {
+        lastMissRefreshAt = now();
+        list = await load(true);
+        user = findTeamUser(normalized, list.payload);
+      }
+      return { role: user?.role || null, label: user?.label || "", checked: list.checked };
     },
     invalidate() {
       cached = null;

@@ -742,16 +742,28 @@ export function changeFieldLabel(field: string) {
 // Paths
 // ---------------------------------------------------------------------------------------------
 
-const BLOCKED_PATH_ROOTS = new Set([".stl", ".git", "node_modules", "builds"]);
+const BLOCKED_PATH_FOLDERS = new Set([".stl", ".git", "node_modules", "builds"]);
+// Keep these three in step with server/changeRequests.ts (`projectPathProblem`): the backend refuses
+// any other path, so a change is never built for one (tests/game-changes.test.ts compares the two).
+const PATH_SEGMENT_PATTERN = /^[A-Za-z0-9 _.()+-]+$/;
+const WINDOWS_DEVICE_NAME_PATTERN = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+const PROJECT_MANIFEST_NAME = "stl.project.json";
 
-// The same path rules Workshop and the backend apply: project-relative, forward slashes, no way out.
+// The path rules the backend applies to a proposed change: project-relative, forward slashes, no
+// way out, plain ASCII folder and file names, never a Windows device name or the project file.
 export function isSafeProjectPath(path: string) {
   if (typeof path !== "string" || !path || path.length > 400) return false;
-  if (path.includes("\\") || path.includes("\0")) return false;
-  if (path.startsWith("/") || /^[a-zA-Z]:/.test(path)) return false;
-  const segments = path.split("/");
-  if (segments.some((segment) => !segment || segment === "." || segment === "..")) return false;
-  return !BLOCKED_PATH_ROOTS.has(segments[0].toLowerCase());
+  if (path.startsWith("/")) return false;
+  return path.split("/").every((segment) => (
+    PATH_SEGMENT_PATTERN.test(segment)
+    && segment !== "."
+    && segment !== ".."
+    && segment === segment.trim()
+    && !segment.endsWith(".")
+    && !BLOCKED_PATH_FOLDERS.has(segment.toLowerCase())
+    && !WINDOWS_DEVICE_NAME_PATTERN.test(segment.split(".")[0].trimEnd())
+    && segment.toLowerCase() !== PROJECT_MANIFEST_NAME
+  ));
 }
 
 // `*` matches within one path segment, `**` across segments.

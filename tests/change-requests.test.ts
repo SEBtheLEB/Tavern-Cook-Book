@@ -10,17 +10,23 @@ import {
   findAccountLink,
   globToRegExp,
   handleChangesRequest,
+  isOlderRequest,
   matchesGlob,
+  MAX_CHANGES_BYTES,
+  MAX_FIELDS_PER_CHANGE,
   nextChangeState,
+  NO_CATALOGUE_ERROR,
   NOT_SET_UP_ERROR,
   projectPathProblem,
   readPngSize,
   removeAccountLink,
   saveAccountLink,
   sha256Hex,
+  type ChangeCatalogue,
   type ChangeRequest,
   type ChangeState,
-  type ChangeStore
+  type ChangeStore,
+  type ChangeTarget
 } from "../server/changeRequests.js";
 import { changeStoreChoice } from "../server/changesBackend.js";
 import { createFileChangeStore } from "../server/changeStoreFile.js";
@@ -63,9 +69,20 @@ after(async () => {
   guard.restore();
   await fs.rm(directory, { recursive: true, force: true });
 });
+/** The item list as Workshop would have published it. Nothing can be proposed without one. */
+const seedCatalogue = (targets: unknown[] = TARGETS): ChangeCatalogue => ({
+  format: "stl.change-catalogue/1",
+  project: PROJECT,
+  publishedAt: "2026-12-01T08:00:00.000Z",
+  publishedBy: { email: "seed@team.test", name: "Seed" },
+  targets: targets as ChangeTarget[],
+  entries: []
+});
+const emptyStore = async () => createFileChangeStore(await fs.mkdtemp(path.join(directory, "store-")));
 beforeEach(async () => {
-  // A fresh, empty store for every test.
-  store = createFileChangeStore(await fs.mkdtemp(path.join(directory, "store-")));
+  // A fresh store for every test, holding only the published item list.
+  store = await emptyStore();
+  await store.putCatalogue(PROJECT, seedCatalogue());
   clock = Date.UTC(2026, 11, 1, 12, 0, 0);
 });
 
@@ -371,7 +388,7 @@ test("roles: a viewer can look but not propose, and only an admin decides", asyn
     assert.equal((await POST(headers, { action: "catalogue.put", catalogue: { targets: TARGETS, entries: [] } })).status, 403);
   }
   assert.equal((await fetchRequest(request.id)).state, "pending");
-  assert.equal((await GET(signedIn(VIEWER), { action: "catalogue", project: PROJECT })).body.catalogue, null);
+  assert.equal((await GET(signedIn(VIEWER), { action: "catalogue", project: PROJECT })).body.catalogue.publishedBy.email, "seed@team.test", "none of them replaced the item list");
   assert.equal((await decide(signedIn(SECOND_ADMIN), request.id, "accept")).status, 200);
 });
 
@@ -448,7 +465,40 @@ test("propose refuses paths that leave the project or reach protected folders", 
     "Assets/ lead/A.png",
     "Assets/nul\u0000byte.png",
     "",
-    `Assets/${"a".repeat(400)}.png`
+    `Assets/${"a".repeat(400)}.png`,
+    // Short names and home folders.
+    "Assets/UI/icons/items/MAKESH~1.png",
+    "~/Assets/A.png",
+    "Assets/~backup/A.png",
+    // Windows device names, in any case, with or without an extension.
+    "Assets/UI/icons/items/NUL",
+    "Assets/UI/icons/items/nul.png",
+    "Assets/UI/icons/items/Con.item.json",
+    "Assets/PRN/A.png",
+    "aux/A.png",
+    "Assets/COM1.png",
+    "Assets/com9.png",
+    "Assets/LPT1/A.png",
+    "Assets/lpt9.tar.gz",
+    "Assets/NUL .png",
+    // The project file itself, at any depth and in any case.
+    "stl.project.json",
+    "Assets/stl.project.json",
+    "Assets/Deep/Down/STL.Project.JSON",
+    // Characters that only look like a dot or a slash, and anything else outside plain ASCII names.
+    "Assets/UI\u2215icons/A.png",
+    "Assets/UI\uff0ficons/A.png",
+    "Assets/\u2024\u2024/A.png",
+    "Assets/\uff0e\uff0e/outside.png",
+    "Assets/UI/icons/items/Sickl\u0435.png",
+    "Assets/UI/icons/items/Caf\u00e9.png",
+    "Assets/UI/icons/items/A%2e%2e.png",
+    "Assets/UI/icons/items/A&B.png",
+    "Assets/UI/icons/items/A;B.png",
+    "Assets/UI/icons/items/A'B.png",
+    "Assets/UI/icons/items/$A.png",
+    "Assets/UI/icons/items/[A].png",
+    "Assets/UI/icons/items/A\u200b.png"
   ];
   for (const badPath of refusedPaths) {
     const answer = await propose(signedIn(EDITOR), [fileChange(sha256, bytes, { path: badPath })]);
@@ -459,9 +509,32 @@ test("propose refuses paths that leave the project or reach protected folders", 
     assert.equal(text.status, 400, `document path ${JSON.stringify(badPath)}`);
   }
   assert.equal((await propose(signedIn(EDITOR), [fileChange(sha256, bytes, { path: 42 })])).status, 400);
-  assert.equal(projectPathProblem(ICON_PATH), "");
-  assert.equal(projectPathProblem("Assets/My Icons/Makeshift Sickle (v2).png"), "");
-  assert.equal((await GET(signedIn(VIEWER), { action: "list", project: PROJECT })).body.requests.length, 0, "nothing was stored");
+  // The game's real paths, and ordinary names that only resemble a refused one.
+  for (const fine of [
+    ICON_PATH,
+    ITEM_PATH,
+    "Assets/My Icons/Makeshift Sickle (v2).png",
+    "Assets/UI/icons/items/Iron-Sickle_02+glow.png",
+    "Assets/Console/A.png",
+    "Assets/UI/icons/items/Nullifier.png",
+    "Assets/UI/icons/items/COM10.png",
+    "Assets/UI/icons/items/Auxiliary.png",
+    "Assets/Gameplay/TalesOfTheTavern/stl.project.json.item.json",
+    "Assets/Gameplay/TalesOfTheTavern/my_stl.project.json"
+  ]) {
+    assert.equal(projectPathProblem(fine), "", fine);
+  }
+  // A target pattern is Workshop's own and keeps the wider rule; only proposed paths are narrowed.
+  assert.equal(projectPathProblem("Assets/[x]/*.png", { glob: true }), "");
+  assert.notEqual(projectPathProblem("Assets/[x]/A.png"), "");
+  for (const [fine, target] of [[ICON_PATH, "item-icons"], [ITEM_PATH, "item-text"]] as const) {
+    const answer = target === "item-icons"
+      ? await propose(signedIn(EDITOR), [fileChange(sha256, bytes, { path: fine })])
+      : await propose(signedIn(EDITOR), [textChange({ path: fine })]);
+    assert.equal(answer.status, 200, `${fine}: ${JSON.stringify(answer.body)}`);
+    await POST(signedIn(EDITOR), { action: "withdraw", id: answer.body.request.id });
+  }
+  assert.equal((await GET(signedIn(VIEWER), { action: "list", project: PROJECT, state: "pending" })).body.requests.length, 0, "nothing refused was stored");
 });
 
 test("propose refuses bad hashes, sizes, counts and values", async () => {
@@ -499,7 +572,37 @@ test("propose refuses bad hashes, sizes, counts and values", async () => {
   assert.equal(await bad([textChange({ set: JSON.parse('{"__proto__":"x"}') })]), 400);
   assert.equal(await bad([textChange({ set: { "bad name": "x" } })]), 400);
 
+  // A field name is a plain identifier: a letter, then letters, digits and underscores, 64 at most.
+  for (const name of ["constructor", "prototype", "__proto__", "_name", "9lives", "name.first", "name-first", "name[0]", "name/x", "na me", "n\u0430me", "", "n".repeat(65)]) {
+    const set = JSON.parse(`{${JSON.stringify(name)}:"x"}`);
+    assert.equal(await bad([textChange({ set })]), 400, `set field ${JSON.stringify(name)}`);
+    assert.equal(await bad([textChange({ base: JSON.parse(`{${JSON.stringify(name)}:null}`) })]), 400, `base field ${JSON.stringify(name)}`);
+  }
+  const answerFor = async (set: Record<string, unknown>, base: Record<string, unknown> = {}) => propose(signedIn(EDITOR), [textChange({ set, base })]);
+  const fields = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, index) => [`field_${index}`, "x"]));
+  const tooManySet = await answerFor(fields(MAX_FIELDS_PER_CHANGE + 1));
+  assert.equal(tooManySet.status, 400);
+  assert.match(tooManySet.body.error, /more than 16 fields/);
+  assert.equal((await answerFor({ name: "x" }, fields(MAX_FIELDS_PER_CHANGE + 1))).status, 400, "base is capped too");
+
+  // The changes of one request stay under 64 KB, however they are spread over fields.
+  const long = "n".repeat(4000);
+  const heavy = await propose(signedIn(EDITOR), Array.from({ length: 8 }, (_, index) => textChange({
+    path: `Assets/Gameplay/TalesOfTheTavern/item_${index}.item.json`,
+    set: { name: long, description: long },
+    base: { name: long, description: long }
+  })));
+  assert.equal(heavy.status, 413, JSON.stringify(heavy.body).slice(0, 200));
+  assert.equal(heavy.body.ok, false);
+  assert.match(heavy.body.error, /64 KB/);
+  assert.equal(MAX_CHANGES_BYTES, 65536);
+  assert.equal((await GET(signedIn(VIEWER), { action: "list", project: PROJECT })).body.requests.length, 0, "nothing refused was stored");
+
   // The limits themselves are accepted, and so are numbers and booleans.
+  await store.putCatalogue(PROJECT, seedCatalogue([{ ...TARGETS[1], fields: ["name", "description", "stack", "rare", ...Object.keys(fields(MAX_FIELDS_PER_CHANGE))] }]));
+  const sixteen = await answerFor(fields(MAX_FIELDS_PER_CHANGE), fields(MAX_FIELDS_PER_CHANGE));
+  assert.equal(sixteen.status, 200, JSON.stringify(sixteen.body));
+  assert.equal((await answerFor({ ["n".repeat(1) + "A_9".repeat(21)]: "x" })).status, 400, "a well-formed name still has to be one the target lists");
   const atLimit = await propose(signedIn(EDITOR), Array.from({ length: 8 }, (_, index) => textChange({
     path: `Assets/Gameplay/TalesOfTheTavern/item_${index}.item.json`,
     set: { name: "n".repeat(4000), stack: 12, rare: false },
@@ -551,7 +654,7 @@ test("blob.put refuses files over 3 MB with 413", async () => {
   assert.equal(allowed.body.bytes, 3 * 1024 * 1024);
 });
 
-test("blob: the stored bytes come back raw with their type, an ETag and a long private cache", async () => {
+test("blob: the stored bytes come back raw with their type and an ETag, and are checked with the server before reuse", async () => {
   const data = png(128, 128, 4);
   const { sha256 } = await upload(signedIn(EDITOR), data);
   const answer = await GET(signedIn(VIEWER), { action: "blob", project: PROJECT, sha256 });
@@ -560,15 +663,29 @@ test("blob: the stored bytes come back raw with their type, an ETag and a long p
   assert.ok(answer.raw && answer.raw.equals(data));
   assert.equal(answer.headers?.["Content-Type"], "image/png");
   assert.equal(answer.headers?.ETag, `"${sha256}"`);
-  assert.equal(answer.headers?.["Cache-Control"], "private, max-age=31536000, immutable");
+  // A browser may keep its copy, but asks before every reuse, so sign-in is checked each time.
+  assert.equal(answer.headers?.["Cache-Control"], "private, no-cache");
   assert.equal(answer.headers?.["X-Content-Type-Options"], "nosniff");
 
-  const cached = await handleChangesRequest(
-    { method: "GET", url: `/api/changes?action=blob&project=${PROJECT}&sha256=${sha256}`, headers: { ...signedIn(VIEWER), "if-none-match": `"${sha256}"` } },
+  const conditional = (headers: IncomingHttpHeaders, hash: string) => handleChangesRequest(
+    { method: "GET", url: `/api/changes?action=blob&project=${PROJECT}&sha256=${hash}`, headers: { ...headers, "if-none-match": `"${hash}"` } },
     deps()
-  );
+  ) as Promise<Answer>;
+  const cached = await conditional(signedIn(VIEWER), sha256);
   assert.equal(cached.status, 304);
   assert.equal(cached.raw?.length, 0);
+  assert.equal(cached.headers?.ETag, `"${sha256}"`);
+  assert.equal(cached.headers?.["Cache-Control"], "private, no-cache");
+
+  // "Not modified" is never said to someone who may not have the file, or about a file that is not stored.
+  const anonymous = await conditional(ANONYMOUS, sha256);
+  assert.equal(anonymous.status, 401);
+  assert.equal(anonymous.raw, undefined);
+  assert.equal((await conditional(signedIn(STRANGER), sha256)).status, 403);
+  const unknown = await conditional(signedIn(VIEWER), "0".repeat(64));
+  assert.equal(unknown.status, 404);
+  assert.equal(unknown.body.ok, false);
+  assert.equal(unknown.raw, undefined);
 
   const missing = await GET(signedIn(VIEWER), { action: "blob", project: PROJECT, sha256: "0".repeat(64) });
   assert.equal(missing.status, 404);
@@ -578,6 +695,7 @@ test("blob: the stored bytes come back raw with their type, an ETag and a long p
 });
 
 test("catalogue: an admin publishes it and every member can read it", async () => {
+  store = await emptyStore();
   assert.deepEqual((await GET(signedIn(VIEWER), { action: "catalogue", project: PROJECT })).body, { ok: true, catalogue: null });
 
   const entries = [{
@@ -693,10 +811,141 @@ test("with a catalogue stored, a change must fit one of its targets", async () =
   await refused(fileChange(icon.sha256, icon.bytes), /larger than/);
 });
 
-test("without a catalogue, a well-formed change is accepted for Workshop to check", async () => {
+test("nothing can be proposed until Workshop has published the game's item list", async () => {
+  store = await emptyStore();
+  // Uploading is still possible; proposing is not, for a file or for text.
   const { sha256, bytes } = await upload(signedIn(EDITOR), png());
-  const answer = await propose(signedIn(EDITOR), [fileChange(sha256, bytes, { target: "whatever-target", path: "Assets/Anywhere/New.png" })]);
-  assert.equal(answer.status, 200);
+  for (const changes of [[fileChange(sha256, bytes)], [textChange()], [fileChange(sha256, bytes, { target: "whatever-target", path: "Assets/Anywhere/New.png" })]]) {
+    const answer = await propose(signedIn(EDITOR), changes);
+    assert.equal(answer.status, 409, JSON.stringify(answer.body));
+    assert.deepEqual(answer.body, { ok: false, error: NO_CATALOGUE_ERROR });
+  }
+  assert.equal(NO_CATALOGUE_ERROR, "The game's item list hasn't been published from STL Workshop yet.");
+  // A malformed request is still told what is wrong with it, and a viewer that they may not propose.
+  assert.equal((await propose(signedIn(EDITOR), [])).status, 400);
+  assert.equal((await propose(signedIn(VIEWER), [textChange()])).status, 403);
+  assert.equal((await GET(signedIn(VIEWER), { action: "list", project: PROJECT })).body.requests.length, 0, "nothing was stored");
+
+  // Once the list is published, the same proposal goes through.
+  assert.equal((await POST(signedIn(MAIN_ADMIN), { action: "catalogue.put", catalogue: { targets: TARGETS, entries: [] } })).status, 200);
+  assert.equal((await propose(signedIn(EDITOR), [fileChange(sha256, bytes)])).status, 200);
+});
+
+// ---------------------------------------------------------------------------------------
+// Two proposals for the same file at the same moment
+// ---------------------------------------------------------------------------------------
+
+/** `inner`, except that nobody gets the list of pending requests before `count` requests are stored. */
+function listAfterInserts(inner: ChangeStore, count: number): ChangeStore {
+  let inserted = 0;
+  let release = () => {};
+  const allStored = new Promise<void>((resolve) => { release = resolve; });
+  return {
+    ...inner,
+    async insertRequest(request) {
+      await inner.insertRequest(request);
+      inserted += 1;
+      if (inserted >= count) release();
+    },
+    async listRequests(project, options) {
+      await allStored;
+      // A slow store on top of that: both calls are well inside their supersede step by now.
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      return inner.listRequests(project, options);
+    }
+  };
+}
+const idsInOrder = (...ids: string[]) => { let index = 0; return () => ids[index++]; };
+const ID_A = `cr_${"a".repeat(24)}`;
+const ID_B = `cr_${"b".repeat(24)}`;
+
+test("two proposals for the same file at the same moment: exactly one stays pending", async () => {
+  const first = await upload(signedIn(EDITOR), png(256, 256, 1));
+  const second = await upload(signedIn(FREELANCER), png(256, 256, 2));
+  const body = (sha256: string, bytes: number) => ({ action: "propose", request: { title: "Sickle icon", summary: "", changes: [fileChange(sha256, bytes)] } });
+
+  // Both made in the same millisecond: the id decides, whichever call was first to be stored.
+  for (const order of [[ID_A, ID_B], [ID_B, ID_A]]) {
+    store = await emptyStore();
+    await store.putCatalogue(PROJECT, seedCatalogue());
+    await upload(signedIn(EDITOR), png(256, 256, 1));
+    await upload(signedIn(FREELANCER), png(256, 256, 2));
+    const overrides = { store: listAfterInserts(store, 2), now: () => new Date("2026-12-01T12:00:00.000Z"), newId: idsInOrder(...order) };
+    const answers = await Promise.all([
+      POST(signedIn(EDITOR), body(first.sha256, first.bytes), overrides),
+      POST(signedIn(FREELANCER), body(second.sha256, second.bytes), overrides)
+    ]);
+    assert.deepEqual(answers.map((answer) => answer.status), [200, 200], JSON.stringify(answers.map((answer) => answer.body)));
+
+    const a = await fetchRequest(ID_A);
+    const b = await fetchRequest(ID_B);
+    assert.equal(a.createdAt, b.createdAt);
+    assert.equal(b.state, "pending", `${order.join(" then ")}: the later id is the newer request and stays`);
+    assert.equal(a.state, "superseded");
+    assert.equal(a.revision, 2, "replaced exactly once");
+    assert.deepEqual(a.history.map((entry) => entry.event), ["proposed", "superseded"]);
+    assert.equal(a.history[1].note, `Replaced by ${ID_B}`);
+    assert.equal(a.history[1].by.email, b.author.email, "replaced by the author of the request that stayed");
+    assert.equal(b.revision, 1);
+    const pending = (await GET(signedIn(VIEWER), { action: "list", project: PROJECT, state: "pending" })).body.requests;
+    assert.deepEqual(pending.map((request: ChangeRequest) => request.id), [ID_B]);
+
+    // Each caller is told what became of their own request.
+    const answerFor = (id: string) => answers.find((answer) => answer.body.request.id === id) as Answer;
+    assert.equal(answerFor(ID_A).body.request.state, "superseded");
+    assert.deepEqual(answerFor(ID_A).body.superseded, []);
+    assert.equal(answerFor(ID_B).body.request.state, "pending");
+  }
+});
+
+test("two proposals at the same moment with different times: the later one stays, whichever was stored first", async () => {
+  const first = await upload(signedIn(EDITOR), png(256, 256, 1));
+  const second = await upload(signedIn(FREELANCER), png(256, 256, 2));
+  // The call that is stored first carries the later time, and the lower id on top of that.
+  const times = [new Date("2026-12-01T12:00:00.250Z"), new Date("2026-12-01T12:00:00.100Z")];
+  let index = 0;
+  const overrides = { store: listAfterInserts(store, 2), now: () => times[index++], newId: idsInOrder(ID_A, ID_B) };
+  const body = (sha256: string, bytes: number) => ({ action: "propose", request: { title: "Sickle icon", summary: "", changes: [fileChange(sha256, bytes)] } });
+  const answers = await Promise.all([
+    POST(signedIn(EDITOR), body(first.sha256, first.bytes), overrides),
+    POST(signedIn(FREELANCER), body(second.sha256, second.bytes), overrides)
+  ]);
+  assert.deepEqual(answers.map((answer) => answer.status), [200, 200]);
+  const states = Object.fromEntries(await Promise.all([ID_A, ID_B].map(async (id) => {
+    const request = await fetchRequest(id);
+    return [request.createdAt, request.state] as const;
+  })));
+  assert.deepEqual(states, { "2026-12-01T12:00:00.250Z": "pending", "2026-12-01T12:00:00.100Z": "superseded" });
+});
+
+test("a proposal that finds a newer one already pending gives way to it", async () => {
+  // The newer request's own call listed the pending requests before the older one was stored,
+  // so it replaced nothing. The older one's call still sees it and steps aside.
+  const blind: ChangeStore = { ...store, listRequests: async () => [] };
+  const newer = await upload(signedIn(FREELANCER), png(256, 256, 2));
+  const kept = await POST(signedIn(FREELANCER), { action: "propose", request: { title: "Newer", summary: "", changes: [fileChange(newer.sha256, newer.bytes)] } }, {
+    store: blind, now: () => new Date("2026-12-01T12:00:05.000Z")
+  });
+  assert.equal(kept.status, 200, JSON.stringify(kept.body));
+  const other = await proposeIcon(signedIn(EDITOR), 7, "Assets/UI/icons/items/Other.png");
+
+  const older = await upload(signedIn(EDITOR), png(256, 256, 1));
+  const late = await POST(signedIn(EDITOR), { action: "propose", request: { title: "Older", summary: "", changes: [fileChange(older.sha256, older.bytes)] } }, {
+    now: () => new Date("2026-12-01T12:00:04.000Z")
+  });
+  assert.equal(late.status, 200, JSON.stringify(late.body));
+  assert.deepEqual(late.body.superseded, []);
+  assert.equal(late.body.request.state, "superseded");
+  assert.equal(late.body.request.history[1].note, `Replaced by ${kept.body.request.id}`);
+  assert.equal(late.body.request.history[1].by.email, FREELANCER);
+  assert.deepEqual(await fetchRequest(late.body.request.id), late.body.request, "what was answered is what was stored");
+  assert.equal((await fetchRequest(kept.body.request.id)).state, "pending");
+  assert.equal((await fetchRequest(other.id)).state, "pending", "a request for another file is not involved");
+
+  assert.equal(isOlderRequest({ createdAt: "2026-12-01T12:00:04.000Z", id: "cr_z" }, { createdAt: "2026-12-01T12:00:05.000Z", id: "cr_a" }), true);
+  assert.equal(isOlderRequest({ createdAt: "2026-12-01T12:00:05.000Z", id: "cr_a" }, { createdAt: "2026-12-01T12:00:05.000Z", id: "cr_b" }), true);
+  assert.equal(isOlderRequest({ createdAt: "2026-12-01T12:00:05.000Z", id: "cr_b" }, { createdAt: "2026-12-01T12:00:05.000Z", id: "cr_a" }), false);
+  assert.equal(isOlderRequest({ createdAt: "2026-12-01T12:00:05.000Z", id: "cr_a" }, { createdAt: "2026-12-01T12:00:05.000Z", id: "cr_a" }), false);
 });
 
 test("account links round trip through the store", async () => {
@@ -781,8 +1030,8 @@ test("which projects and which store are used", () => {
 test("the file store keeps requests, files and the catalogue on disk and survives a restart", async () => {
   const folder = await fs.mkdtemp(path.join(directory, "restart-"));
   store = createFileChangeStore(folder);
-  const request = await proposeIcon(signedIn(EDITOR), 1);
   await POST(signedIn(MAIN_ADMIN), { action: "catalogue.put", catalogue: { targets: TARGETS, entries: [] } });
+  const request = await proposeIcon(signedIn(EDITOR), 1);
 
   const leftovers = (await fs.readdir(path.join(folder, PROJECT, "requests"))).filter((name) => name.endsWith(".tmp"));
   assert.deepEqual(leftovers, [], "no temporary files left behind");

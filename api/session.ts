@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { BodyTooLargeError, readJsonBody } from "../server/httpIo.js";
+import { BodyTooLargeError, readJsonBody, refuseUnsafeRequest } from "../server/httpIo.js";
 import { handleSessionRequest } from "../server/sessionBackend.js";
 
 // A sign-on ticket or a link token, nothing more.
@@ -8,6 +8,9 @@ const MAX_BODY_BYTES = 16_384;
 export default async function handler(request: IncomingMessage, response: ServerResponse) {
   response.setHeader("Content-Type", "application/json");
   response.setHeader("Cache-Control", "private, no-store");
+  // `POST` and `DELETE`: a foreign `Origin` is 403, a body that is not JSON is 415. A Google
+  // sign-in sends no body at all, only `Authorization`, and goes through.
+  if (refuseUnsafeRequest(request, response)) return;
 
   let body: unknown = {};
   if (request.method === "POST") {

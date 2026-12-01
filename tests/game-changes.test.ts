@@ -42,6 +42,7 @@ import {
   type Catalogue,
   type ChangeRequest
 } from "../src/utils/gameChanges.ts";
+import { projectPathProblem } from "../server/changeRequests.js";
 import { normalizeEntry } from "../src/utils/entries.ts";
 
 const SHA_A = "a".repeat(64);
@@ -158,9 +159,29 @@ test("the best-guess suggestion matches by name and stays quiet when unsure", ()
 });
 
 test("path rules and globs follow the contract", () => {
-  for (const good of ["Assets/UI/icons/items/A.png", "a.json"]) assert.equal(isSafeProjectPath(good), true, good);
-  for (const bad of ["", "/abs/a.png", "C:/a.png", "Assets/../x.png", "Assets\\a.png", "Assets//a.png", ".stl/inbox/x", ".git/config", "node_modules/a", "Builds/a.png", "./a"])
-    assert.equal(isSafeProjectPath(bad), false, bad);
+  const good = [
+    "Assets/UI/icons/items/A.png",
+    "a.json",
+    "Assets/UI/icons/items/MakeshiftSickle.png",
+    "Assets/Gameplay/TalesOfTheTavern/makeshift_sickle.item.json",
+    "Assets/My Icons/Makeshift Sickle (v2).png",
+    "Assets/UI/icons/items/Iron-Sickle_02+glow.png",
+    "Assets/Console/Nullifier.png",
+    "Assets/UI/icons/items/COM10.png"
+  ];
+  const bad = [
+    "", "/abs/a.png", "C:/a.png", "Assets/../x.png", "Assets\\a.png", "Assets//a.png", ".stl/inbox/x", ".git/config", "node_modules/a", "Builds/a.png", "./a",
+    "Assets/.git/config", "Assets/Builds/a.png", "Assets/trailing./a.png", "Assets/ lead/a.png", "Assets/a.png:stream", "Assets/nul\u0000byte.png",
+    // What the backend refuses since the path rules were narrowed: short names, device names, the project file, anything not plain ASCII.
+    "Assets/UI/icons/items/MAKESH~1.png", "~/a.png",
+    "Assets/NUL", "Assets/nul.png", "Assets/Con.item.json", "aux/a.png", "Assets/COM1.png", "Assets/lpt9.tar.gz", "Assets/NUL .png",
+    "stl.project.json", "Assets/Deep/STL.Project.JSON",
+    "Assets/UI\u2215icons/a.png", "Assets/\uff0e\uff0e/a.png", "Assets/Caf\u00e9.png", "Assets/A&B.png", "Assets/[A].png", "Assets/*.png"
+  ];
+  for (const path of good) assert.equal(isSafeProjectPath(path), true, path);
+  for (const path of bad) assert.equal(isSafeProjectPath(path), false, path);
+  // The app and the backend agree on every one of them, so the app never builds a change the backend refuses.
+  for (const path of [...good, ...bad]) assert.equal(isSafeProjectPath(path), projectPathProblem(path) === "", path);
   assert.equal(globMatches("Assets/UI/icons/items/*.png", "Assets/UI/icons/items/Sickle.png"), true);
   assert.equal(globMatches("Assets/UI/icons/items/*.png", "Assets/UI/icons/items/sub/Sickle.png"), false);
   assert.equal(globMatches("Assets/UI/icons/items/*.png", "Assets/UI/icons/items/Sickle.png.exe"), false);

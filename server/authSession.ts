@@ -280,7 +280,10 @@ function googleOAuthClientIds() {
 function sessionSecret() {
   const configured = String(process.env.TAVERN_SESSION_SECRET || "").trim();
   if (configured) return configured;
-  return process.env.NODE_ENV === "production" ? "" : "local-tavern-session-development-only";
+  // The development secret is public (it is in this file), so it never signs anything on a
+  // deployment: not in production, and not on any Vercel environment (previews included).
+  if (process.env.NODE_ENV === "production" || process.env.VERCEL) return "";
+  return "local-tavern-session-development-only";
 }
 
 function secureCookieSuffix() {

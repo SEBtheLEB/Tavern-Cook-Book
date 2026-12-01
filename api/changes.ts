@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { handleChangesApiRequest } from "../server/changesBackend.js";
 import { applyCors } from "../server/cors.js";
-import { BodyTooLargeError, readJsonBody, sendJson } from "../server/httpIo.js";
+import { BodyTooLargeError, readJsonBody, refuseUnsafeRequest, sendJson } from "../server/httpIo.js";
 
 // A 3 MB file is about 4 MB as base64. The platform refuses request bodies over 4.5 MB, so
 // this stays just under that and answers with a sentence instead of a platform error page.
@@ -11,6 +11,8 @@ const MAX_BODY_BYTES = 4_400_000;
 export default async function handler(request: IncomingMessage, response: ServerResponse) {
   if (applyCors(request, response)) return;
   response.setHeader("Cache-Control", "private, no-store");
+  // Calls that change something: a foreign `Origin` is 403, a body that is not JSON is 415.
+  if (refuseUnsafeRequest(request, response)) return;
 
   let body: unknown = {};
   if (request.method === "POST") {

@@ -87,13 +87,25 @@ let clock = 0;
 const authorize = fixedAuthorizer();
 
 before(() => useTestSessionSecret());
-beforeEach(() => {
+beforeEach(async () => {
   tables = {};
-  requests = [];
   missingTables = false;
   beforePatch = null;
   clock = Date.UTC(2026, 11, 1);
   store = createSupabaseChangeStore({ restBaseUrl: () => REST, headers: () => ({ apikey: "test-backend-key" }), fetch: fakeFetch });
+  // The item list Workshop published: nothing can be proposed without one.
+  await store.putCatalogue(PROJECT, {
+    format: "stl.change-catalogue/1",
+    project: PROJECT,
+    publishedAt: "2026-11-30T08:00:00.000Z",
+    publishedBy: { email: MAIN_ADMIN, name: "Sebastien / Main Admin" },
+    targets: [
+      { id: "item-text", kind: "json-fields", match: "Assets/Gameplay/TalesOfTheTavern/*.item.json", fields: ["name", "description"] },
+      { id: "item-icons", kind: "file", match: "Assets/UI/icons/items/*.bin" }
+    ],
+    entries: []
+  });
+  requests = [];
 });
 
 const deps = () => ({ store, authorize, projects: [PROJECT], now: () => new Date(clock += 1000) });
