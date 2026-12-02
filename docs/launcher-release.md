@@ -140,6 +140,6 @@ Verified on December 1, 2026:
 
 Not verified:
 
-- `--approve` and `--art` for this app: never run. `--accounts`, `--grant`, `--revoke-invite` and `--invite` were run on December 1, 2026: one invitation is waiting to be claimed, and no teammate has the app yet.
+- `--approve` and `--art` for this app: never run. `--accounts`, `--grant`, `--invite` and `--revoke-invite` were run on December 1, 2026; the one invitation made was withdrawn again (it was for the owner's own account, which has every app without one), so no teammate has the app yet.
 - Installing and opening the app from an installed STL Launcher, on this PC or another, and a complete sign-in there: the first-time Google link, then a start that is signed straight in.
 - A Google sign-in from the app's window.
