@@ -122,6 +122,12 @@ The workflow builds the app with `VITE_READONLY_VIEWER=true`, so the public site
 
 After GitHub Pages publishes, embed that HTTPS URL in Wix.
 
+## Story Journey
+
+The story of the game and the history of its world, organised as a library: the game story act by act, the world history, and a World Guide to look things up in. It has search, reading progress, personal display settings and narration.
+
+- `docs/story-journey.md`: how it is organised, reading, writing and arranging chapters, narration, where data is kept, and the code map.
+
 ## Desktop App
 
 The Cook Book also runs as a desktop app, installed and updated through STL Launcher. It is a small Electron shell in `desktop/` that shows the deployed web app in its own window, signs in with Google through your browser, and can be signed in by STL Launcher once your STL account is linked to your Cook Book account. This repository has no Electron dependency: it is run and built with the Electron of the STL Engine checkout beside it.

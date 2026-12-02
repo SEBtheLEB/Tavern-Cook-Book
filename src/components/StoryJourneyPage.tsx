@@ -89,6 +89,44 @@ import {
   generalHistoryFaithTopics,
   generalHistoryStoryChapters
 } from "../data/generalHistoryNarrative";
+import {
+  STORY_BOOK_ORDER,
+  STORY_SHELVES,
+  buildStoryBookSummaries,
+  chapterWordCount,
+  chaptersInBook,
+  findStoryContinueTarget,
+  formatReadingTime,
+  insertChapterIntoBook,
+  moveChapterToBook,
+  moveChapterWithinBook,
+  normalizeStoryJourneyScope,
+  normalizeStoryReaderBook,
+  readingMinutes,
+  searchStoryJourney,
+  storyBookDefinition,
+  storyBookDisplayTitle,
+  storyChapterScope,
+  topStoryThreads,
+  type StoryBookId,
+  type StoryReaderBook,
+  type StoryReadingDepth,
+  type StorySearchResult
+} from "../utils/storyJourneyLibrary";
+import {
+  STORY_READER_TEXT_OFFSET_MAX,
+  STORY_READER_TEXT_OFFSET_MIN,
+  STORY_READER_THEMES,
+  applyStoryReaderPrefs,
+  isLightStoryColor,
+  loadStoryReaderPrefs,
+  saveStoryReaderPrefs,
+  type StoryReaderPrefs
+} from "../utils/storyReaderPrefs";
+import { StoryLibraryHome, type StoryLibraryGuideTile } from "./storyJourney/StoryLibraryHome";
+import { StoryGuideCollectionPage, type StoryGuideCard } from "./storyJourney/StoryGuideCollectionPage";
+import { StoryBookRail, StoryGuideRail, type StoryRailGroup } from "./storyJourney/StoryReaderRail";
+import { StorySearchOverlay } from "./storyJourney/StorySearchOverlay";
 
 const STORY_JOURNEY_STATE_KEY = "tavernCookBookStoryJourneyState";
 const STORY_JOURNEY_CHAPTERS_KEY = "tavernCookBookStoryJourneyChapters";
@@ -120,16 +158,46 @@ interface StoryJourneyPageProps {
 type StoryChapter = StoryJourneyChapterRecord;
 type StoryPage = StoryJourneyPageRecord;
 
+/** Which Story Journey screen is showing. A World Guide page opens on top of any of them. */
+type StoryView = "library" | "book" | "collection";
+
+/** Phones and narrow windows, where the contents list sits above the page instead of beside it. */
+const isSmallStoryScreen = () => typeof window !== "undefined" && window.matchMedia("(max-width: 900px)").matches;
+
 interface StoryJourneyState {
   selectedChapterId: string;
   activeScope: StoryJourneyScope;
   pageByChapter: Record<string, number>;
   completedChapterIds: string[];
+  view: StoryView;
+  book: StoryReaderBook;
+  /** The chapter last on screen in the reader: where "Continue reading" goes. */
+  lastChapterId: string;
 }
 
 type StoryScribeScope = "currentPage" | "wholeChapter" | "wholeJourney";
-type StoryReadingDepth = "overview" | "standard" | "detailed";
 type StoryToolsTab = "review" | "appearance";
+
+const storyReadingDepthOptions: Array<{ id: StoryReadingDepth; label: string; hint: string }> = [
+  { id: "overview", label: "Summary", hint: "Chapter summaries only: the fastest way through the story." },
+  { id: "standard", label: "Story", hint: "The story as written, sequence by sequence." },
+  { id: "detailed", label: "Full detail", hint: "The story plus the detailed text, context and source notes." }
+];
+
+function storyGuideSectionIcon(section: { id: string; sourceSectionId?: StoryJourneyGuideSourceSection }) {
+  return storyGuideSectionIcons[section.sourceSectionId || section.id as StoryJourneyGuideSourceSection] || "BookOpen";
+}
+
+const storyGuideSectionIcons: Record<StoryJourneyGuideSourceSection, string> = {
+  characters: "Users",
+  peoples: "Crown",
+  places: "Map",
+  factions: "ShieldCheck",
+  magic: "WandSparkles",
+  creatures: "PawPrint",
+  quests: "ScrollText",
+  lore: "Sparkles"
+};
 type BuiltInStoryLibrarySectionId = StoryJourneyGuideSourceSection;
 type StoryLibrarySectionId = string;
 
@@ -1244,12 +1312,30 @@ export function StoryJourneyPage({
   const [activeScope, setActiveScope] = useState<StoryJourneyScope>(storedState.activeScope);
   const [pageByChapter, setPageByChapter] = useState(storedState.pageByChapter);
   const [completedChapterIds, setCompletedChapterIds] = useState<string[]>(storedState.completedChapterIds);
-  const [readerOpen, setReaderOpen] = useState(true);
+  const [storyView, setStoryView] = useState<StoryView>(storedState.view);
+  const [activeBook, setActiveBook] = useState<StoryReaderBook>(storedState.book);
+  const [activeCollectionId, setActiveCollectionId] = useState("");
+  const [expandedLibraryBooks, setExpandedLibraryBooks] = useState<StoryBookId[]>(() => {
+    const last = initialStoryData.chapters.find((chapter) => chapter.id === storedState.lastChapterId);
+    return [last ? storyChapterScope(last) : "act1"];
+  });
+  // A chapter (or one of its sequences) to bring into view once the reader has drawn it.
+  const [pendingJump, setPendingJump] = useState<{ chapterId: string; pageId?: string; smooth?: boolean; nonce: number } | null>(
+    () => storedState.view === "book" && storedState.lastChapterId ? { chapterId: storedState.lastChapterId, nonce: 0 } : null
+  );
+  const [readerPrefs, setReaderPrefs] = useState<StoryReaderPrefs>(() => loadStoryReaderPrefs());
+  const [storyBarMenu, setStoryBarMenu] = useState<"" | "book" | "display" | "tools">("");
+  const [lastChapterId, setLastChapterId] = useState(storedState.lastChapterId);
+  const [storyNotice, setStoryNotice] = useState<{ message: string; actionLabel?: string; onAction?: () => void; nonce: number } | null>(null);
+  const [chapterImagesId, setChapterImagesId] = useState("");
+  // Where the page was scrolled to when a World Guide page was opened, so closing it returns to the same line.
+  const guideReturnScrollRef = useRef<number | null>(null);
+  const chapterSeenAtRef = useRef<Map<string, number>>(new Map());
   const [selectedLoreTerm, setSelectedLoreTerm] = useState("");
   const [hoveredLoreTerm, setHoveredLoreTerm] = useState("");
   const [storyInspectorImageIndex, setStoryInspectorImageIndex] = useState(0);
   const [storyInspectorCollapsed, setStoryInspectorCollapsed] = useState(true);
-  const [storyNavigatorCollapsed, setStoryNavigatorCollapsed] = useState(false);
+  const [storyNavigatorCollapsed, setStoryNavigatorCollapsed] = useState(() => isSmallStoryScreen());
   const [storyInspectorEditSubject, setStoryInspectorEditSubject] = useState<StoryInspectorSubject | null>(null);
   const [transitioning, setTransitioning] = useState(false);
   const [pageTurnKey, setPageTurnKey] = useState(0);
@@ -1265,7 +1351,6 @@ export function StoryJourneyPage({
   const dialogueSpriteOptions = useMemo(() => collectDialogueSpriteOptions(dialogueEntries), [dialogueEntries]);
   const [storySearch, setStorySearch] = useState("");
   const [storySearchOpen, setStorySearchOpen] = useState(false);
-  const storySearchInputRef = useRef<HTMLInputElement>(null);
   const [storyThread, setStoryThread] = useState("all");
   const [activeReaderChapterId, setActiveReaderChapterId] = useState(storedState.selectedChapterId);
   const [collapsedActs, setCollapsedActs] = useState<StoryJourneyScope[]>(["history", "act1", "act2", "act3"]);
@@ -1336,13 +1421,11 @@ export function StoryJourneyPage({
   ]);
   const deferredStorySearch = useDeferredValue(storySearch);
 
-  const scopeChapters = useMemo(() => chaptersForScope(chapters, activeScope), [activeScope, chapters]);
+  // The reader is organised by book now; the older single-chapter helpers below work on every chapter.
+  const scopeChapters = chapters;
   const selectedIndex = Math.max(0, scopeChapters.findIndex((chapter) => chapter.id === selectedChapterId));
   const selectedChapterOrderIndex = Math.max(0, chapters.findIndex((chapter) => chapter.id === selectedChapterId));
   const selectedChapter = scopeChapters[selectedIndex] || scopeChapters[0] || chapters.find((chapter) => chapter.id === selectedChapterId) || chapters[0];
-  const selectedScopeOption = storyJourneyScopeOptions.find((option) => option.id === activeScope) || storyJourneyScopeOptions[0];
-  const scopeCounts = useMemo(() => buildScopeCounts(chapters), [chapters]);
-  const hasScopeChapters = scopeChapters.length > 0;
   const currentPageIndex = Math.min(pageByChapter[selectedChapter.id] || 0, selectedChapter.pages.length - 1);
   const currentPage = selectedChapter.pages[currentPageIndex];
   const selectedLore = selectedLoreTerm ? resolveLorePreview(selectedLoreTerm, entries, bestiary, worldBuilding) : null;
@@ -1364,19 +1447,13 @@ export function StoryJourneyPage({
     ...chapter.relatedLore,
     ...chapter.pages.flatMap((page) => [...(page.threads || []), ...page.relatedLore])
   ]))).filter(Boolean).sort((left, right) => left.localeCompare(right)), [chapters]);
-  const normalizedStorySearch = deferredStorySearch.trim().toLowerCase();
-  const readingChapters = useMemo(() => chapters.filter((chapter) => {
-    const matchesThread = storyThread === "all" || chapterContainsTerm(chapter, storyThread);
-    if (!matchesThread) return false;
-    if (!normalizedStorySearch) return true;
-    return [
-      chapter.title,
-      chapter.subtitle,
-      chapter.shortDescription,
-      ...chapter.relatedLore,
-      ...chapter.pages.flatMap((page) => [page.title, plainStoryText(page.text), plainStoryText(page.detailedText || ""), ...page.relatedLore])
-    ].join(" ").toLowerCase().includes(normalizedStorySearch);
-  }), [chapters, normalizedStorySearch, storyThread]);
+  // Search lists places to jump to (StorySearchOverlay) instead of filtering the page, so the reader always shows
+  // a whole book. This stays as the "no text filter" value the narration and guide code below still read.
+  const normalizedStorySearch: string = "";
+  // The reader shows one book at a time ("all" is the complete story), optionally narrowed to one thread.
+  const readingChapters = useMemo(() => chaptersInBook(chapters, activeBook).filter((chapter) => (
+    storyThread === "all" || chapterContainsTerm(chapter, storyThread)
+  )), [activeBook, chapters, storyThread]);
   const readingGroups = useMemo(() => storyJourneyScopeOptions.map((scope) => ({
     scope,
     chapters: readingChapters.filter((chapter) => storyChapterScope(chapter) === scope.id)
@@ -1435,10 +1512,80 @@ export function StoryJourneyPage({
     () => normalizeStoryReaderAppearance(storyJourney.readerAppearance),
     [storyJourney.readerAppearance]
   );
-  const readerAppearanceStyle = useMemo(
-    () => storyReaderAppearanceCssVariables(readerAppearance),
-    [readerAppearance]
+  // What this reader sees: the team's look with their own theme, text size and column width on top.
+  const personalReaderAppearance = useMemo(
+    () => applyStoryReaderPrefs(readerAppearance, readerPrefs),
+    [readerAppearance, readerPrefs]
   );
+  const readerAppearanceStyle = useMemo(
+    () => storyReaderAppearanceCssVariables(personalReaderAppearance),
+    [personalReaderAppearance]
+  );
+  const readerIsLight = isLightStoryColor(personalReaderAppearance.backgroundColor);
+  // The screen on show. A World Guide page opens over whichever view it was reached from.
+  const storyScreen: StoryView | "topic" = selectedLibraryItem
+    ? "topic"
+    : storyView === "collection" && !librarySections.some((section) => section.id === activeCollectionId)
+      ? "library"
+      : storyView;
+  const activeBookScope: StoryBookId = activeBook === "all"
+    ? (activeReaderChapter ? storyChapterScope(activeReaderChapter) : "history")
+    : activeBook;
+  const bookSummaries = useMemo(
+    () => buildStoryBookSummaries(chapters, completedChapterIds),
+    [chapters, completedChapterIds]
+  );
+  const continueTarget = useMemo(
+    () => findStoryContinueTarget(chapters, lastChapterId, completedChapterIds),
+    [chapters, completedChapterIds, lastChapterId]
+  );
+  const libraryThreads = useMemo(() => topStoryThreads(chapters), [chapters]);
+  const guideTiles = useMemo<StoryLibraryGuideTile[]>(() => librarySections.map((section) => ({
+    id: section.id,
+    label: section.label,
+    description: section.description,
+    count: section.items.length,
+    icon: storyGuideSectionIcon(section)
+  })), [librarySections]);
+  const storySearchResults = useMemo(() => storySearchOpen
+    ? searchStoryJourney(deferredStorySearch, chapters, librarySections.flatMap((section) => section.items.map((item) => ({
+        id: item.id,
+        title: item.title,
+        eyebrow: item.eyebrow,
+        summary: item.summary,
+        fullText: item.fullText,
+        tags: item.tags,
+        sectionLabel: section.label
+      }))))
+    : [], [chapters, deferredStorySearch, librarySections, storySearchOpen]);
+  const activeCollectionSection = librarySections.find((section) => section.id === activeCollectionId) || null;
+  const activeCollectionRecord = guideCollections.find((collection) => collection.id === activeCollectionId);
+  const activeCollectionCards = useMemo<StoryGuideCard[]>(() => (activeCollectionSection?.items || []).map((item) => {
+    const image = storyInspectorSubjectFromLibraryItem(item, entries).images[0];
+    return {
+      id: item.id,
+      title: item.title,
+      eyebrow: item.eyebrow,
+      summary: item.summary,
+      imageUrl: image?.url || "",
+      imageFit: image?.imageFit,
+      custom: Boolean(item.customPage)
+    };
+  }), [activeCollectionSection, entries]);
+  const selectedLibrarySection = selectedLibraryItem
+    ? librarySections.find((section) => section.items.some((item) => item.id === selectedLibraryItem.id)) || null
+    : null;
+  const railGroups = useMemo<StoryRailGroup[]>(() => (activeBook === "all" ? STORY_BOOK_ORDER : [activeBook])
+    .map((bookId) => ({
+      book: storyBookDefinition(bookId),
+      chapters: readingChapters.filter((chapter) => storyChapterScope(chapter) === bookId)
+    }))
+    .filter((group) => activeBook !== "all" || group.chapters.length), [activeBook, readingChapters]);
+  const activeBookMinutes = useMemo(
+    () => readingChapters.reduce((total, chapter) => total + readingMinutes(chapterWordCount(chapter, readingDepth)), 0),
+    [readingChapters, readingDepth]
+  );
+  const chapterImagesChapter = chapters.find((chapter) => chapter.id === chapterImagesId) || null;
 
   useEffect(() => {
     setStoryInspectorImageIndex(0);
@@ -1449,18 +1596,65 @@ export function StoryJourneyPage({
       selectedChapterId,
       activeScope,
       pageByChapter,
-      completedChapterIds
+      completedChapterIds,
+      // A World Guide collection is a place to browse, not a place to resume: those readers return to the library.
+      view: storyView === "book" ? "book" : "library",
+      book: activeBook,
+      lastChapterId
     });
-  }, [activeScope, selectedChapterId, pageByChapter, completedChapterIds]);
+  }, [activeBook, activeScope, completedChapterIds, lastChapterId, pageByChapter, selectedChapterId, storyView]);
 
   useEffect(() => {
-    const openStorySearch = () => {
-      setStorySearchOpen(true);
-      window.setTimeout(() => storySearchInputRef.current?.focus(), 0);
-    };
+    saveStoryReaderPrefs(readerPrefs);
+  }, [readerPrefs]);
+
+  useEffect(() => {
+    if (storedState.view !== "book") window.scrollTo({ top: 0 });
+  }, []);
+
+  useEffect(() => {
+    const openStorySearch = () => setStorySearchOpen(true);
     window.addEventListener("tavern:story-search", openStorySearch);
     return () => window.removeEventListener("tavern:story-search", openStorySearch);
   }, []);
+
+  // Remember the chapter on screen, so "Continue reading" and the next visit come back to it.
+  useEffect(() => {
+    if (storyScreen !== "book" || pendingJump || !activeReaderChapterId) return;
+    if (!readingChapters.some((chapter) => chapter.id === activeReaderChapterId)) return;
+    setLastChapterId(activeReaderChapterId);
+  }, [activeReaderChapterId, pendingJump, readingChapters, storyScreen]);
+
+  // Bring a requested chapter or sequence into view once the reader has drawn the book that holds it.
+  useEffect(() => {
+    if (!pendingJump || storyScreen !== "book") return;
+    const jump = pendingJump;
+    const frame = window.requestAnimationFrame(() => {
+      const target = (jump.pageId ? document.getElementById(`story-beat-${jump.pageId}`) : null)
+        || document.getElementById(`story-chapter-${jump.chapterId}`);
+      if (target) target.scrollIntoView({ behavior: jump.smooth ? "smooth" : "auto", block: "start" });
+      else window.scrollTo({ top: 0 });
+      setActiveReaderChapterId(jump.chapterId);
+      setPendingJump(null);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [pendingJump, storyScreen, activeBook, readingChapters]);
+
+  useEffect(() => {
+    if (!storyNotice) return;
+    const timeout = window.setTimeout(() => setStoryNotice(null), 7000);
+    return () => window.clearTimeout(timeout);
+  }, [storyNotice]);
+
+  // Top-bar menus close on a click elsewhere.
+  useEffect(() => {
+    if (!storyBarMenu) return;
+    const close = (event: MouseEvent) => {
+      if (!(event.target as HTMLElement | null)?.closest(".sj-menu-anchor")) setStoryBarMenu("");
+    };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [storyBarMenu]);
 
   useEffect(() => {
     if (!canEditStory) return;
@@ -1505,19 +1699,69 @@ export function StoryJourneyPage({
   }, [scopeChapters, selectedChapterId]);
 
   useEffect(() => {
-    if (!readerOpen) return;
+    if (storyScreen !== "book") return;
     const chapterNodes = Array.from(document.querySelectorAll<HTMLElement>("[data-story-reader-chapter]"));
     if (!chapterNodes.length) return;
+    // When each chapter became the one being read (the chapter at the top of the page).
+    const readingSince = chapterSeenAtRef.current;
     const observer = new IntersectionObserver((observed) => {
       const visible = observed
         .filter((item) => item.isIntersecting)
         .sort((left, right) => Math.abs(left.boundingClientRect.top - 150) - Math.abs(right.boundingClientRect.top - 150));
       const chapterId = visible[0]?.target.getAttribute("data-story-reader-chapter");
-      if (chapterId) setActiveReaderChapterId(chapterId);
+      if (!chapterId) return;
+      if (!readingSince.has(chapterId)) readingSince.set(chapterId, Date.now());
+      setActiveReaderChapterId(chapterId);
     }, { rootMargin: "-120px 0px -58% 0px", threshold: [0, 0.08, 0.3] });
     chapterNodes.forEach((node) => observer.observe(node));
-    return () => observer.disconnect();
-  }, [readerOpen, readingDepth, normalizedStorySearch, storyThread]);
+
+    // A chapter counts as read once it has been the chapter being read for a moment and its end has stayed on
+    // screen, so jumping to a chapter, scrolling straight past one, or a short chapter merely being visible
+    // further down the page does not tick it off. The last chapters of a book cannot reach the top of the page,
+    // so at the very bottom of the book being on screen is enough.
+    const READ_DWELL_MS = 2500;
+    const END_ON_SCREEN_MS = 1200;
+    const endNodes = Array.from(document.querySelectorAll<HTMLElement>("[data-story-chapter-end]"));
+    const endVisibleSince = new Map<string, number>();
+    const timers = new Map<string, number>();
+    const atBottomOfBook = () => window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 8;
+    const markReadWhenDwelled = (chapterId: string) => {
+      const endSince = endVisibleSince.get(chapterId);
+      if (endSince === undefined) return;
+      if (!readingSince.has(chapterId) && atBottomOfBook()) readingSince.set(chapterId, endSince);
+      const started = readingSince.get(chapterId);
+      const now = Date.now();
+      if (started !== undefined && now - started >= READ_DWELL_MS && now - endSince >= END_ON_SCREEN_MS) {
+        setCompletedChapterIds((current) => current.includes(chapterId) ? current : [...current, chapterId]);
+        return;
+      }
+      const wait = started === undefined
+        ? 700
+        : Math.max(READ_DWELL_MS - (now - started), END_ON_SCREEN_MS - (now - endSince), 0) + 40;
+      window.clearTimeout(timers.get(chapterId));
+      timers.set(chapterId, window.setTimeout(() => markReadWhenDwelled(chapterId), wait));
+    };
+    const endObserver = new IntersectionObserver((observed) => {
+      observed.forEach((item) => {
+        const chapterId = item.target.getAttribute("data-story-chapter-end");
+        if (!chapterId) return;
+        if (item.isIntersecting) {
+          if (!endVisibleSince.has(chapterId)) endVisibleSince.set(chapterId, Date.now());
+          markReadWhenDwelled(chapterId);
+        } else {
+          endVisibleSince.delete(chapterId);
+          window.clearTimeout(timers.get(chapterId));
+        }
+      });
+    }, { rootMargin: "0px 0px -12% 0px", threshold: 0 });
+    endNodes.forEach((node) => endObserver.observe(node));
+
+    return () => {
+      observer.disconnect();
+      endObserver.disconnect();
+      timers.forEach((timer) => window.clearTimeout(timer));
+    };
+  }, [storyScreen, activeBook, readingDepth, storyThread, readingChapters, collapsedReaderChapterIds, collapsedReaderScopes]);
 
   useEffect(() => {
     if (!readingChapters.length || readingChapters.some((chapter) => chapter.id === activeReaderChapterId)) return;
@@ -1552,12 +1796,24 @@ export function StoryJourneyPage({
     storyThread,
     selectedLibraryItemId,
     normalizedStorySearch,
-    chapters
+    chapters,
+    activeBook,
+    storyScreen
   ]);
 
   useEffect(() => {
     if (speechifyModeRef.current === "page") stopSpeechifyNarration();
   }, [readingDepth, storyThread, selectedLibraryItemId, normalizedStorySearch]);
+
+  // Narration follows the text on screen, so it stops when the reader moves to another book or leaves the reader.
+  const narrationPlaceRef = useRef(`${storyScreen}:${activeBook}`);
+  useEffect(() => {
+    const place = `${storyScreen}:${activeBook}`;
+    if (narrationPlaceRef.current === place) return;
+    narrationPlaceRef.current = place;
+    stopSpeechifyNarration();
+    setSpeechifyPanelOpen(false);
+  }, [storyScreen, activeBook]);
 
   useEffect(() => () => {
     speechifySessionRef.current += 1;
@@ -1570,31 +1826,188 @@ export function StoryJourneyPage({
     if (speechifyAudioUrlRef.current) URL.revokeObjectURL(speechifyAudioUrlRef.current);
   }, []);
 
-  const changeStoryScope = (scope: StoryJourneyScope) => {
-    const nextChapters = chaptersForScope(chapters, scope);
-    setActiveScope(scope);
-    if (nextChapters[0]) {
-      setSelectedChapterId(nextChapters[0].id);
-      setPageByChapter((current) => ({ ...current, [nextChapters[0].id]: current[nextChapters[0].id] || 0 }));
-    }
-    setReaderOpen(true);
-    setSelectedLoreTerm("");
-    setPageTurnKey((key) => key + 1);
-  };
+  // ---------------------------------------------------------------------------------------------
+  // Getting around: the library, a book, a chapter, the World Guide
 
-  const selectChapter = (chapterId: string) => {
-    const targetChapter = chapters.find((chapter) => chapter.id === chapterId);
-    if (targetChapter && activeScope !== "history") {
-      const targetScope = storyChapterScope(targetChapter);
-      if (targetScope !== activeScope) setActiveScope(targetScope);
-    }
-    setSelectedChapterId(chapterId);
-    setReaderOpen(true);
+  const scrollStoryToTop = () => window.requestAnimationFrame(() => window.scrollTo({ top: 0 }));
+
+  const goToStoryLibrary = () => {
+    guideReturnScrollRef.current = null;
     setSelectedLibraryItemId("");
     setSelectedLoreTerm("");
-    setPageTurnKey((key) => key + 1);
-    window.setTimeout(() => scrollToStorySection(chapterId), 40);
+    setStoryBarMenu("");
+    setStoryThread("all");
+    setStoryView("library");
+    scrollStoryToTop();
   };
+
+  /** Show a chapter (or one of its sequences) in the reader, switching book when it lives in another one. */
+  const showChapterInReader = (chapter: StoryChapter, pageId?: string, book?: StoryReaderBook) => {
+    const scope = storyChapterScope(chapter);
+    const nextBook = book ?? (storyView === "book" && activeBook === "all" ? "all" : scope);
+    const alreadyOnScreen = storyScreen === "book" && nextBook === activeBook;
+    if (storyThread !== "all" && !chapterContainsTerm(chapter, storyThread)) setStoryThread("all");
+    guideReturnScrollRef.current = null;
+    setActiveBook(nextBook);
+    setStoryView("book");
+    setSelectedLibraryItemId("");
+    setSelectedLoreTerm("");
+    setStoryBarMenu("");
+    setCollapsedReaderChapterIds((current) => current.filter((id) => id !== chapter.id));
+    setCollapsedReaderScopes((current) => current.filter((id) => id !== scope));
+    setSelectedChapterId(chapter.id);
+    setPendingJump({ chapterId: chapter.id, pageId, smooth: alreadyOnScreen, nonce: Date.now() });
+  };
+
+  const openChapter = (chapterId: string, pageId?: string) => {
+    const chapter = chapters.find((item) => item.id === chapterId);
+    if (chapter) showChapterInReader(chapter, pageId);
+  };
+
+  const selectChapter = (chapterId: string) => openChapter(chapterId);
+
+  /** Open a book at its start, or at one of its chapters. */
+  const openBook = (book: StoryReaderBook, chapterId?: string, keepThread = false) => {
+    const target = chapterId ? chaptersInBook(chapters, book).find((chapter) => chapter.id === chapterId) : undefined;
+    if (!keepThread) setStoryThread("all");
+    if (target) {
+      showChapterInReader(target, undefined, book);
+      return;
+    }
+    guideReturnScrollRef.current = null;
+    setActiveBook(book);
+    setStoryView("book");
+    setSelectedLibraryItemId("");
+    setSelectedLoreTerm("");
+    setStoryBarMenu("");
+    setPendingJump(null);
+    scrollStoryToTop();
+  };
+
+  /** Read only the chapters a character, place or idea runs through, across the whole story. */
+  const openStoryThread = (term: string) => {
+    guideReturnScrollRef.current = null;
+    const firstChapter = chaptersInBook(chapters, "all").find((chapter) => chapterContainsTerm(chapter, term));
+    setStoryThread(term);
+    setActiveBook("all");
+    setStoryView("book");
+    setSelectedLibraryItemId("");
+    setStoryBarMenu("");
+    setPendingJump(null);
+    if (firstChapter) {
+      setSelectedChapterId(firstChapter.id);
+      setActiveReaderChapterId(firstChapter.id);
+    }
+    scrollStoryToTop();
+  };
+
+  const openGuideCollection = (sectionId: string) => {
+    guideReturnScrollRef.current = null;
+    setActiveCollectionId(sectionId);
+    setStoryView("collection");
+    setSelectedLibraryItemId("");
+    setStoryBarMenu("");
+    scrollStoryToTop();
+  };
+
+  /** Leave a World Guide page for the screen (and the line) it was opened from. */
+  const closeLibraryItem = () => {
+    const returnTo = guideReturnScrollRef.current;
+    guideReturnScrollRef.current = null;
+    setSelectedLibraryItemId("");
+    window.requestAnimationFrame(() => window.requestAnimationFrame(() => window.scrollTo({ top: returnTo ?? 0 })));
+  };
+
+  const stepReaderChapter = (direction: -1 | 1) => {
+    const index = readingChapters.findIndex((chapter) => chapter.id === activeReaderChapterId);
+    const target = readingChapters[Math.max(0, index) + direction];
+    if (target) showChapterInReader(target);
+  };
+
+  const toggleChapterRead = (chapterId: string) => {
+    setCompletedChapterIds((current) => current.includes(chapterId)
+      ? current.filter((id) => id !== chapterId)
+      : [...current, chapterId]);
+  };
+
+  const toggleLibraryBook = (book: StoryBookId) => {
+    setExpandedLibraryBooks((current) => current.includes(book) ? current.filter((id) => id !== book) : [...current, book]);
+  };
+
+  const updateReaderPrefs = (patch: Partial<StoryReaderPrefs>) => {
+    setReaderPrefs((current) => ({ ...current, ...patch }));
+  };
+
+  const openStorySearchResult = (result: StorySearchResult) => {
+    setStorySearchOpen(false);
+    setStorySearch("");
+    if (result.kind === "guide") {
+      const item = librarySections.flatMap((section) => section.items).find((candidate) => candidate.id === result.itemId);
+      if (item) openLibraryItem(item);
+      return;
+    }
+    openChapter(result.chapterId, result.pageId);
+  };
+
+  // ---------------------------------------------------------------------------------------------
+  // Arranging chapters
+
+  const moveChapterInBook = (chapterId: string, direction: -1 | 1) => {
+    if (!canEditStory) return;
+    setChapters((current) => moveChapterWithinBook(current, chapterId, direction));
+  };
+
+  const moveChapterToOtherBook = (chapterId: string, book: StoryBookId) => {
+    const chapter = chapters.find((item) => item.id === chapterId);
+    if (!chapter || !canEditStory) return;
+    const target = storyBookDefinition(book);
+    const confirmed = window.confirm(
+      `Move "${chapter.title}" to ${target.title}? It becomes the last chapter of ${target.title}. `
+      + "Chapters are renumbered, which can change the opening line of saved narration for the chapters that follow."
+    );
+    if (!confirmed) return;
+    setChapters((current) => moveChapterToBook(current, chapterId, book));
+    setStoryNotice({
+      message: `Moved “${chapter.title}” to ${target.title}.`,
+      actionLabel: activeBook === "all" ? undefined : `Open ${target.title}`,
+      onAction: () => showChapterInReader({ ...chapter, scope: book }, undefined, book),
+      nonce: Date.now()
+    });
+  };
+
+  const openChapterImages = (chapterId: string) => {
+    if (!canEditStory) return;
+    setChapterImagesId(chapterId);
+  };
+
+  // Keys: "/" search, N / P next and previous chapter, Escape closes a menu. Ignored while typing or in a dialog.
+  const storyKeyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => undefined);
+  storyKeyHandlerRef.current = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === "Escape" && storyBarMenu) {
+      setStoryBarMenu("");
+      return;
+    }
+    const target = event.target as HTMLElement | null;
+    if (target?.closest("input, textarea, select, [contenteditable='true'], [role='dialog']")) return;
+    const dialogOpen = storySearchOpen || storyToolsOpen || storyScribeOpen || Boolean(storyGuideEditorTarget)
+      || Boolean(storyChapterCreatorScope) || Boolean(chapterImagesId) || Boolean(inlineChapterDraft)
+      || Boolean(storyInspectorEditSubject) || dialogueArtEntry !== undefined || Boolean(dialogueSpritePickerTarget);
+    if (dialogOpen) return;
+    if (event.key === "/") {
+      event.preventDefault();
+      setStorySearchOpen(true);
+    } else if (storyScreen === "book" && (event.key === "n" || event.key === "N")) {
+      stepReaderChapter(1);
+    } else if (storyScreen === "book" && (event.key === "p" || event.key === "P")) {
+      stepReaderChapter(-1);
+    }
+  };
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => storyKeyHandlerRef.current(event);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const setPage = (nextIndex: number) => {
     const clamped = Math.max(0, Math.min(selectedChapter.pages.length - 1, nextIndex));
@@ -1668,6 +2081,20 @@ export function StoryJourneyPage({
     setImageManagerOpen(false);
   };
 
+  const persistChapterImages = (slots: ImageManagerSlotDraft[]) => {
+    if (!chapterImagesId || !canEditStory) return;
+    const cover = slots.find((slot) => slot.id === "chapterCover");
+    updateChapter(chapterImagesId, (chapter) => ({
+      ...chapter,
+      coverImageUrl: cover ? cover.imageUrl : chapter.coverImageUrl,
+      coverImageFit: cover ? normalizeImageFit(cover.imageFit) : chapter.coverImageFit,
+      pages: chapter.pages.map((page, pageIndex) => {
+        const slot = slots.find((item) => item.id === `page:${page.id || `${chapter.id}-page-${pageIndex + 1}`}`);
+        return slot ? { ...page, imageUrl: slot.imageUrl, imageFit: normalizeImageFit(slot.imageFit) } : page;
+      })
+    }));
+  };
+
   const persistDialogueArt = (slots: ImageManagerSlotDraft[]) => {
     const bubbleFrame = slots.find((slot) => slot.id === "dialogueBubbleFrame");
     if (bubbleFrame) {
@@ -1723,45 +2150,9 @@ export function StoryJourneyPage({
   };
 
   const addChapter = () => {
-    const nextNumber = chapters.length + 1;
-    const template = storyChapterTemplateForScope(activeScope, nextNumber);
-    const title = template.title;
-    const id = uniqueId(slugify(title), chapters.map((chapter) => chapter.id));
-    const chapter = normalizeStoryChapter({
-      id,
-      title,
-      subtitle: template.subtitle,
-      timelineStartLabel: template.timelineStartLabel,
-      timelineEndLabel: template.timelineEndLabel,
-      timelineStartPercent: template.timelineStartPercent,
-      timelineEndPercent: template.timelineEndPercent,
-      era: template.era,
-      scope: activeScope,
-      revealLevel: "Player-Facing",
-      shortDescription: template.shortDescription,
-      coverImageUrl: "",
-      relatedLore: [],
-      pages: [
-        {
-          id: `${id}-page-1`,
-          title: "First Page",
-          text: "Start writing this chapter page here.",
-          imageUrl: "",
-          imagePlaceholder: "Add an image link or describe the art needed for this page.",
-          caption: "",
-          relatedLore: []
-        }
-      ]
-    });
-    setChapters((current) => [...current, chapter]);
-    setSelectedChapterId(chapter.id);
-    setActiveReaderChapterId(chapter.id);
-    setPageByChapter((current) => ({ ...current, [chapter.id]: 0 }));
-    setReaderOpen(true);
-    setStoryEditMode(false);
-    setInlineChapterDraft(chapter);
+    if (!canEditStory) return;
     setStoryToolsOpen(false);
-    window.setTimeout(() => scrollToStorySection(chapter.id), 60);
+    setStoryChapterCreatorScope(activeBookScope);
   };
 
   const createChronologyChapter = (value: StoryChronologyEditorValue) => {
@@ -1794,19 +2185,15 @@ export function StoryJourneyPage({
         relatedLore: value.relatedLore
       }]
     });
-    setChapters((current) => [...current, chapter]);
+    // The new chapter becomes the last chapter of its book.
+    setChapters((current) => insertChapterIntoBook(current, chapter));
     setActiveScope(value.scope);
-    setSelectedChapterId(chapter.id);
-    setActiveReaderChapterId(chapter.id);
     setPageByChapter((current) => ({ ...current, [chapter.id]: 0 }));
-    setCollapsedActs((current) => current.filter((scope) => scope !== value.scope));
-    setChronologyCollapsed(false);
-    setSelectedLibraryItemId("");
-    setReaderOpen(true);
     setStoryEditMode(false);
     setInlineChapterDraft(null);
     setStoryChapterCreatorScope(null);
-    window.setTimeout(() => scrollToStorySection(chapter.id), 60);
+    setStoryThread("all");
+    showChapterInReader(chapter);
   };
 
   const deleteStoryChapter = (targetChapter: StoryChapter) => {
@@ -1824,8 +2211,9 @@ export function StoryJourneyPage({
     setSelectedChapterId(nextChapter.id);
     setActiveReaderChapterId(nextChapter.id);
     setActiveScope(storyChapterScope(nextChapter));
+    setCompletedChapterIds((current) => current.filter((id) => id !== targetChapter.id));
+    if (lastChapterId === targetChapter.id) setLastChapterId(nextChapter.id);
     if (inlineChapterDraft?.id === targetChapter.id) setInlineChapterDraft(null);
-    setReaderOpen(true);
   };
 
   const deleteSelectedChapter = () => deleteStoryChapter(selectedChapter);
@@ -1910,13 +2298,7 @@ export function StoryJourneyPage({
     selectChapter(storyThreadChapters[0].id);
   };
 
-  const scrollToStorySection = (chapterId: string, pageId?: string) => {
-    setActiveReaderChapterId(chapterId);
-    window.requestAnimationFrame(() => {
-      document.getElementById(pageId ? `story-beat-${pageId}` : `story-chapter-${chapterId}`)
-        ?.scrollIntoView({ behavior: "smooth", block: "start" });
-    });
-  };
+  const scrollToStorySection = (chapterId: string, pageId?: string) => openChapter(chapterId, pageId);
 
   const scrollToReaderElement = (elementId: string) => {
     window.setTimeout(() => {
@@ -1965,13 +2347,10 @@ export function StoryJourneyPage({
     const chapter = chapters.find((item) => item.id === chapterId);
     if (!chapter || !canEditStory) return;
     setActiveScope(storyChapterScope(chapter));
-    setSelectedChapterId(chapter.id);
     setPageByChapter((current) => ({ ...current, [chapter.id]: current[chapter.id] || 0 }));
-    setSelectedLibraryItemId("");
-    setReaderOpen(true);
     setStoryEditMode(false);
     setInlineChapterDraft(structuredClone(chapter));
-    window.setTimeout(() => scrollToStorySection(chapter.id), 40);
+    showChapterInReader(chapter);
   };
 
   const updateInlineChapterDraft = (patch: Partial<StoryChapter>) => {
@@ -2012,21 +2391,32 @@ export function StoryJourneyPage({
 
   const saveInlineChapterDraft = () => {
     if (!inlineChapterDraft || !canEditStory) return;
-    updateChapter(inlineChapterDraft.id, () => inlineChapterDraft);
+    const original = chapters.find((chapter) => chapter.id === inlineChapterDraft.id);
+    const saved = normalizeStoryChapter(inlineChapterDraft, inlineChapterDraft.id);
+    const changedBook = Boolean(original) && storyChapterScope(original as StoryChapter) !== storyChapterScope(saved);
+    if (changedBook) {
+      // A chapter that changed books becomes the last chapter of its new book.
+      setChapters((current) => insertChapterIntoBook(current, saved));
+      const target = storyBookDefinition(storyChapterScope(saved));
+      setStoryNotice({
+        message: `Moved “${saved.title}” to ${target.title}.`,
+        actionLabel: activeBook === "all" ? undefined : `Open ${target.title}`,
+        onAction: () => showChapterInReader(saved, undefined, target.id),
+        nonce: Date.now()
+      });
+    } else {
+      updateChapter(inlineChapterDraft.id, () => inlineChapterDraft);
+    }
     setInlineChapterDraft(null);
   };
 
-  const openStoryOverview = () => {
-    setSelectedLibraryItemId("");
-    setStorySearch("");
-    setStoryThread("all");
-    window.requestAnimationFrame(() => document.querySelector(".story-treatment-titlepage")?.scrollIntoView({ behavior: "smooth", block: "start" }));
-  };
-
   const openLibraryItem = (item: StoryLibraryItem) => {
+    // Remember the line being read, unless this is a hop from one World Guide page to another.
+    if (!selectedLibraryItemId) guideReturnScrollRef.current = window.scrollY;
     setSelectedLibraryItemId(item.id);
     setStorySearch("");
-    window.requestAnimationFrame(() => document.querySelector(".story-library-reader")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+    setStoryBarMenu("");
+    scrollStoryToTop();
   };
 
   const saveStoryGuideEditor = (value: StoryGuideEditorValue) => {
@@ -2054,6 +2444,7 @@ export function StoryJourneyPage({
           pages: []
         }]);
         setCollapsedLibrarySections((current) => current.filter((sectionId) => sectionId !== id));
+        openGuideCollection(id);
       }
       setStoryGuideEditorTarget(null);
       return;
@@ -2101,9 +2492,10 @@ export function StoryJourneyPage({
       };
     }));
     setCollapsedLibrarySections((current) => current.filter((sectionId) => sectionId !== target.collectionId));
+    if (!selectedLibraryItemId) guideReturnScrollRef.current = window.scrollY;
     setSelectedLibraryItemId(`guide:${target.collectionId}:${nextPageId}`);
     setStoryGuideEditorTarget(null);
-    window.setTimeout(() => document.querySelector(".story-library-reader")?.scrollIntoView({ behavior: "smooth", block: "start" }), 40);
+    scrollStoryToTop();
   };
 
   const deleteStoryGuideCollection = (collection: StoryJourneyGuideCollectionRecord) => {
@@ -2112,6 +2504,7 @@ export function StoryJourneyPage({
     if (librarySections.find((section) => section.id === collection.id)?.items.some((item) => item.id === selectedLibraryItemId)) {
       setSelectedLibraryItemId("");
     }
+    if (activeCollectionId === collection.id && storyView === "collection") goToStoryLibrary();
   };
 
   const deleteStoryGuideItem = (collectionId: string, item: StoryLibraryItem) => {
@@ -2222,12 +2615,7 @@ export function StoryJourneyPage({
     setStoryInspectorEditSubject(null);
   };
 
-  const openLibraryChronologyChapter = (chapterId: string) => {
-    setSelectedLibraryItemId("");
-    setStorySearch("");
-    setStoryThread("all");
-    window.setTimeout(() => scrollToStorySection(chapterId), 60);
-  };
+  const openLibraryChronologyChapter = (chapterId: string) => openChapter(chapterId);
 
   async function loadSpeechifyVoiceOptions(signal?: AbortSignal) {
     if (speechifyStatus === "idle") setSpeechifyStatus("connecting");
@@ -3050,185 +3438,148 @@ export function StoryJourneyPage({
     }
   }
 
+  const toggleStoryBarMenu = (menu: "book" | "display" | "tools") => {
+    setStoryBarMenu((current) => current === menu ? "" : menu);
+  };
+  const activeBookDefinition = activeBook === "all" ? null : storyBookDefinition(activeBook);
+  const activeChapterNumber = activeReaderChapter
+    ? chaptersInBook(readingChapters, storyChapterScope(activeReaderChapter)).findIndex((chapter) => chapter.id === activeReaderChapter.id) + 1
+    : 0;
+  const nextBookSummary = activeBook === "all"
+    ? null
+    : STORY_BOOK_ORDER.slice(STORY_BOOK_ORDER.indexOf(activeBook) + 1)
+      .map((bookId) => bookSummaries.find((summary) => summary.book.id === bookId))
+      .find((summary) => summary && summary.chapters.length > 0) || null;
+  const activeBookReadCount = readingChapters.filter((chapter) => completedChapterIds.includes(chapter.id)).length;
+  const guideBackLabel = storyView === "book"
+    ? "Back to the story"
+    : storyView === "collection" && activeCollectionSection
+      ? `Back to ${activeCollectionSection.label}`
+      : "Back to the library";
+
   return (
-    <section className={`story-journey-page ${readerOpen ? "reading" : ""} ${storyEditMode ? "story-edit-mode" : ""}`}>
-      {!readerOpen ? (
-        <>
-          <header className="story-journey-hero">
-            <div>
-              <p>Interactive Storybook Timeline</p>
-              <h1 className="font-display">Story Journey</h1>
-              <span>
-                {selectedScopeOption.description}
-              </span>
-            </div>
-            <div className="story-journey-toolbar">
-              {canEditStory && (
+    <section className={`story-journey-page reading sj-root sj-screen-${storyScreen} ${storyEditMode ? "story-edit-mode" : ""}`}>
+        <section
+          className={`story-treatment-shell sj-shell sj-tokens ${readerIsLight ? "sj-light" : "sj-dark"} ${activeBook === "all" ? "sj-complete-story" : "sj-single-book"}`}
+          style={readerAppearanceStyle}
+        >
+          <header className="story-treatment-toolbar sj-bar">
+            <button
+              type="button"
+              className={`sj-bar-home ${storyScreen === "library" ? "active" : ""}`}
+              onClick={goToStoryLibrary}
+              title="Story Journey library: every book and the World Guide"
+            >
+              <Icon name="Library" className="h-4 w-4" />
+              <span>Library</span>
+            </button>
+
+            <nav className="sj-crumbs" aria-label="Where you are">
+              {storyScreen === "library" && <strong className="sj-crumb-current">Story Journey</strong>}
+              {storyScreen === "book" && (
                 <>
-                  <button className="button-frame" onClick={() => setStoryEditMode((current) => !current)}>
-                    <Icon name="Edit3" className="h-5 w-5" />
-                    {storyEditMode ? "Done Editing" : "Edit Story Journey"}
+                  <div className="sj-menu-anchor">
+                    <button
+                      type="button"
+                      className="sj-crumb-button"
+                      onClick={() => toggleStoryBarMenu("book")}
+                      aria-haspopup="menu"
+                      aria-expanded={storyBarMenu === "book"}
+                      title="Switch to another book"
+                    >
+                      <span>{storyBookDisplayTitle(activeBook)}</span>
+                      <Icon name="ChevronDown" className="h-4 w-4" />
+                    </button>
+                    {storyBarMenu === "book" && (
+                      <div className="sj-menu sj-book-menu" role="menu">
+                        {STORY_SHELVES.map((shelf) => (
+                          <div key={shelf.id}>
+                            <p>{shelf.title}</p>
+                            {bookSummaries.filter((summary) => summary.book.shelf === shelf.id).map((summary) => (
+                              <button
+                                key={summary.book.id}
+                                type="button"
+                                role="menuitem"
+                                className={activeBook === summary.book.id ? "active" : ""}
+                                onClick={() => openBook(summary.book.id, undefined, true)}
+                              >
+                                <span>
+                                  <strong>{summary.book.title}</strong>
+                                  {summary.book.subtitle && summary.book.shelf === "game" && <small>{summary.book.subtitle}</small>}
+                                </span>
+                                <b>{summary.chapters.length ? `${summary.readCount}/${summary.chapters.length}` : "empty"}</b>
+                              </button>
+                            ))}
+                          </div>
+                        ))}
+                        <div>
+                          <p>Everything</p>
+                          <button type="button" role="menuitem" className={activeBook === "all" ? "active" : ""} onClick={() => openBook("all", undefined, true)}>
+                            <span>
+                              <strong>The Complete Story</strong>
+                              <small>History, then every act, in order</small>
+                            </span>
+                            <b>{chapters.length}</b>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                  {activeReaderChapter && (
+                    <span className="sj-crumb-chapter" title={activeReaderChapter.title}>
+                      Chapter {activeChapterNumber} · {activeReaderChapter.title}
+                    </span>
+                  )}
+                </>
+              )}
+              {storyScreen === "collection" && activeCollectionSection && (
+                <>
+                  <span className="sj-crumb-muted">World Guide</span>
+                  <Icon name="ChevronRight" className="h-3.5 w-3.5" />
+                  <strong className="sj-crumb-current">{activeCollectionSection.label}</strong>
+                </>
+              )}
+              {storyScreen === "topic" && selectedLibraryItem && (
+                <>
+                  <button type="button" className="sj-crumb-back" onClick={closeLibraryItem} title={guideBackLabel}>
+                    <Icon name="ArrowLeft" className="h-4 w-4" />
+                    <span>{guideBackLabel}</span>
                   </button>
-                  {storyEditMode && (
+                  <span className="sj-crumb-muted">World Guide</span>
+                  {selectedLibrarySection && (
                     <>
-                      <button className="button-frame" onClick={() => setImageManagerOpen(true)}>
-                        <Icon name="Image" className="h-5 w-5" />
-                        Images
-                      </button>
-                      <button className="button-frame" onClick={addChapter}>
-                        <Icon name="Plus" className="h-5 w-5" />
-                        Add Chapter
+                      <Icon name="ChevronRight" className="h-3.5 w-3.5" />
+                      <button type="button" className="sj-crumb-link" onClick={() => openGuideCollection(selectedLibrarySection.id)}>
+                        {selectedLibrarySection.label}
                       </button>
                     </>
                   )}
+                  <Icon name="ChevronRight" className="h-3.5 w-3.5" />
+                  <strong className="sj-crumb-current">{selectedLibraryItem.title}</strong>
                 </>
               )}
-              <button className="button-frame story-journey-start-button" onClick={() => setReaderOpen(true)} disabled={!hasScopeChapters}>
-                <Icon name="BookOpen" className="h-5 w-5" />
-                Start Reading
-              </button>
-            </div>
-          </header>
+            </nav>
 
-          <nav className="story-act-selector" aria-label="Story Journey act selector">
-            {storyJourneyScopeOptions.map((option) => {
-              const chapterCount = scopeCounts[option.id] || 0;
-              return (
-                <button
-                  key={option.id}
-                  className={activeScope === option.id ? "active" : ""}
-                  onClick={() => changeStoryScope(option.id)}
-                  type="button"
-                >
-                  <span>{option.eyebrow}</span>
-                  <strong>{option.label}</strong>
-                  <em>{chapterCount} {chapterCount === 1 ? "chapter" : "chapters"}</em>
-                </button>
-              );
-            })}
-          </nav>
+            <div className="sj-bar-spacer" />
+            <span className="sj-bar-break" aria-hidden="true" />
 
-          {hasScopeChapters ? (
-            <>
-              <div className="story-chapter-capsules">
-                {scopeChapters.map((chapter, index) => (
+            {(storyScreen === "book" || storyScreen === "topic") && (
+              <div className="story-treatment-depth sj-depth" role="group" aria-label="How much to read">
+                {storyReadingDepthOptions.map((option) => (
                   <button
-                    key={chapter.id}
-                    className={[
-                      "story-chapter-capsule",
-                      chapter.id === selectedChapter.id ? "selected" : "",
-                      completedChapterIds.includes(chapter.id) ? "completed" : ""
-                    ].filter(Boolean).join(" ")}
-                    onClick={() => selectChapter(chapter.id)}
+                    key={option.id}
+                    type="button"
+                    className={readingDepth === option.id ? "active" : ""}
+                    onClick={() => setReadingDepth(option.id)}
+                    aria-pressed={readingDepth === option.id}
+                    title={option.hint}
                   >
-                    <span>{String(index + 1).padStart(2, "0")}</span>
-                    <strong>{chapter.title}</strong>
-                    <em>{chapter.era}</em>
+                    {option.label}
                   </button>
                 ))}
               </div>
-
-              <StoryTimeline chapter={selectedChapter} compact={false} />
-
-              <section key={selectedChapter.id} className="story-journey-preview">
-                <div className="story-preview-copy">
-                  <span>{selectedChapter.timelineStartLabel} - {selectedChapter.timelineEndLabel}</span>
-                  <h2 className="font-display">{selectedChapter.title}</h2>
-                  <p>{selectedChapter.shortDescription}</p>
-                  <div>
-                    <strong>{selectedChapter.revealLevel}</strong>
-                    <strong>{selectedChapter.pages.length} pages</strong>
-                    <strong>{selectedChapter.era}</strong>
-                  </div>
-                  <button className="button-frame story-journey-start-button" onClick={() => setReaderOpen(true)}>
-                    <Icon name="BookOpen" className="h-5 w-5" />
-                    Start Reading
-                  </button>
-                </div>
-                <div className="story-preview-card">
-                  {coverImageUrl && (
-                    storyEditMode ? (
-                      <AdjustableImage
-                        src={coverImageUrl}
-                        label={`${selectedChapter.title} chapter cover`}
-                        imageFit={selectedChapter.coverImageFit}
-                        aspectRatio="16 / 9"
-                        canAdjust
-                        className="story-preview-cover-adjustable"
-                        imageClassName="story-preview-cover-image"
-                        overlayLabel="Adjust Cover"
-                        onSave={saveChapterCoverAdjustment}
-                      />
-                    ) : (
-                      <DriveAwareImage className="story-preview-cover-image" src={coverImageUrl} alt="" />
-                    )
-                  )}
-                  <p>Selected Chapter</p>
-                  <h3>{selectedChapter.subtitle}</h3>
-                  <div className="story-preview-lore">
-                    {selectedChapter.relatedLore.map((term) => (
-                      <button key={term} onClick={() => setSelectedLoreTerm(term)}>{term}</button>
-                    ))}
-                  </div>
-                </div>
-              </section>
-              {storyEditMode && (
-                <>
-                  <StoryChapterEditor
-                    chapter={selectedChapter}
-                    chapterIndex={selectedChapterOrderIndex}
-                    chapterCount={chapters.length}
-                    onChange={updateSelectedChapter}
-                    onMove={moveSelectedChapter}
-                    onDelete={deleteSelectedChapter}
-                  />
-                  <StoryPageEditor
-                    page={currentPage}
-                    pageIndex={currentPageIndex}
-                    pageCount={selectedChapter.pages.length}
-                    onChange={updateCurrentPage}
-                    onAddPage={addPage}
-                    onDeletePage={deleteCurrentPage}
-                    onSelectPage={setPage}
-                  />
-                  <StoryMiniScribe
-                    chapter={selectedChapter}
-                    currentPageIndex={currentPageIndex}
-                    readOnly={readOnly}
-                    onApply={applyStoryScribeDraft}
-                  />
-                </>
-              )}
-            </>
-          ) : (
-            <section className="story-scope-empty">
-              <Icon name="BookOpen" className="h-10 w-10" />
-              <p>{selectedScopeOption.eyebrow}</p>
-              <h2 className="font-display">{selectedScopeOption.emptyTitle}</h2>
-              <span>{selectedScopeOption.description}</span>
-              {canEditStory && (
-                <button className="button-frame" onClick={addChapter}>
-                  <Icon name="Plus" className="h-5 w-5" />
-                  Add {selectedScopeOption.label} Chapter
-                </button>
-              )}
-            </section>
-          )}
-        </>
-      ) : (
-        <section className="story-treatment-shell" style={readerAppearanceStyle}>
-          <header className="story-treatment-toolbar">
-            <button className="story-reader-exit" onClick={openStoryOverview}>
-              <Icon name="BookOpen" className="h-4 w-4" />
-              Story Overview
-            </button>
-            <div className="story-treatment-depth" aria-label="Reading depth">
-              {(["overview", "standard", "detailed"] as StoryReadingDepth[]).map((depth) => (
-                <button key={depth} className={readingDepth === depth ? "active" : ""} onClick={() => setReadingDepth(depth)}>
-                  {depth[0].toUpperCase() + depth.slice(1)}
-                </button>
-              ))}
-            </div>
+            )}
+            {(storyScreen === "book" || storyScreen === "topic") && (
             <div className={`story-speechify-control ${speechifyPanelOpen ? "open" : ""}`}>
               <div className="story-speechify-trigger-group">
                 <button
@@ -3236,10 +3587,10 @@ export function StoryJourneyPage({
                   className={speechifyReadAllMode && (speechifyStatus === "playing" || speechifyStatus === "paused") ? "active" : ""}
                   onClick={toggleSpeechifyPageNarration}
                   disabled={speechifyStatus === "connecting" || (!activeReaderChapter && !selectedLibraryItem)}
-                  title={speechifyReadAllMode && speechifyStatus === "playing" ? "Pause full-page narration" : speechifyReadAllMode && speechifyStatus === "paused" ? "Resume full-page narration" : "Read this page from top to bottom"}
+                  title={speechifyReadAllMode && speechifyStatus === "playing" ? "Pause the narration" : speechifyReadAllMode && speechifyStatus === "paused" ? "Resume the narration" : selectedLibraryItem ? "Listen to this page, read aloud from the top" : activeBook === "all" ? "Listen to the complete story, read aloud from the top" : "Listen to this book, read aloud from the top"}
                 >
-                  <Icon name={speechifyReadAllMode && speechifyStatus === "playing" ? "Pause" : "Play"} className="h-4 w-4" />
-                  {speechifyReadAllMode && speechifyStatus === "playing" ? "Pause" : speechifyReadAllMode && speechifyStatus === "paused" ? "Resume" : "Play All"}
+                  <Icon name={speechifyReadAllMode && speechifyStatus === "playing" ? "Pause" : speechifyReadAllMode && speechifyStatus === "paused" ? "Play" : "Headphones"} className="h-4 w-4" />
+                  {speechifyReadAllMode && speechifyStatus === "playing" ? "Pause" : speechifyReadAllMode && speechifyStatus === "paused" ? "Resume" : "Listen"}
                 </button>
                 <button
                   type="button"
@@ -3327,7 +3678,7 @@ export function StoryJourneyPage({
                   <small className="story-speechify-footnote">
                     {speechifyReadAllMode
                       ? "Click any word in the story to continue narration from that point. Playback uses the shared recording."
-                      : "Play All uses the shared recording, so team playback does not spend Speechify credits."}
+                      : "Listen uses the shared recording, so team playback does not spend Speechify credits."}
                   </small>
                   </div>)}
 
@@ -3458,195 +3809,274 @@ export function StoryJourneyPage({
                 </section>
               )}
             </div>
-            {storySearchOpen && (
-              <label className="story-treatment-search">
-                <Icon name="Search" className="h-4 w-4" />
-                <input
-                  ref={storySearchInputRef}
-                  value={storySearch}
-                  onChange={(event) => setStorySearch(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape") {
-                      setStorySearch("");
-                      setStorySearchOpen(false);
-                    }
-                  }}
-                  placeholder={selectedLibraryItem ? "Search the world guide" : "Search the story"}
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStorySearch("");
-                    setStorySearchOpen(false);
-                  }}
-                  title="Close search"
-                  aria-label="Close search"
-                >
-                  <Icon name="X" className="h-4 w-4" />
-                </button>
-              </label>
             )}
-            <select value={storyThread} onChange={(event) => setStoryThread(event.target.value)} aria-label="Story thread" disabled={Boolean(selectedLibraryItem)}>
-              <option value="all">All story threads</option>
-              {storyThreads.map((thread) => <option key={thread} value={thread}>{thread}</option>)}
-            </select>
-            <button className="button-frame" onClick={() => setStoryToolsOpen(true)}>
-              <Icon name="ListChecks" className="h-4 w-4" />
-              Story Tools
+            <button type="button" className="sj-bar-button" onClick={() => setStorySearchOpen(true)} title="Search the story and the World Guide ( / )">
+              <Icon name="Search" className="h-4 w-4" />
+              <span>Search</span>
             </button>
-            {canEditStory && (
-              <>
-                <button className="button-frame" onClick={() => setDialogueArtEntry(null)} title="Manage the shared speech-bubble frame">
-                  <Icon name="Image" className="h-4 w-4" />
-                  Dialogue UI
-                </button>
-                <button className="button-frame story-scribe-toolbar-button" onClick={() => openStoryScribe("wholeJourney")}>
-                  <Icon name="Sparkles" className="h-4 w-4" />
-                  Tavern Scribe
-                </button>
-              </>
-            )}
-          </header>
-
-          <div className="story-treatment-progress" aria-label={selectedLibraryItem ? "World guide topic open" : `Reading progress ${Math.round(readingProgress)} percent`}>
-            <span style={{ width: `${selectedLibraryItem ? 100 : readingProgress}%` }} />
-          </div>
-
-          <div className={`story-treatment-layout ${storyInspectorCollapsed ? "story-inspector-is-collapsed" : ""} ${storyNavigatorCollapsed ? "story-navigator-is-collapsed" : ""}`}>
-            <aside className={`story-treatment-navigator ${storyNavigatorCollapsed ? "collapsed" : ""}`}>
-              {storyNavigatorCollapsed ? (
-                <button type="button" className="story-navigator-expand" onClick={() => setStoryNavigatorCollapsed(false)} title="Open Story & World Navigator" aria-label="Open Story & World Navigator">
-                  <Icon name="Eye" className="h-4 w-4" />
-                </button>
-              ) : (<>
-              <div className="story-treatment-navigator-heading">
-                <div>
-                  <p>Story &amp; World Navigator</p>
-                  <strong>{selectedLibraryItem ? selectedLibraryItem.eyebrow : `${readingChapters.length ? activeReaderIndex + 1 : 0} of ${readingChapters.length} chapters`}</strong>
+            <div className="sj-menu-anchor">
+              <button
+                type="button"
+                className={`sj-bar-button ${storyBarMenu === "display" ? "active" : ""}`}
+                onClick={() => toggleStoryBarMenu("display")}
+                aria-haspopup="dialog"
+                aria-expanded={storyBarMenu === "display"}
+                title="Your reading settings: theme, text size, column width"
+              >
+                <Icon name="ALargeSmall" className="h-4 w-4" />
+                <span>Display</span>
+              </button>
+              {storyBarMenu === "display" && (
+                <div className="sj-menu sj-display-menu" role="dialog" aria-label="Your reading settings">
+                  <p>Page</p>
+                  <div className="sj-theme-swatches">
+                    {STORY_READER_THEMES.map((theme) => {
+                      const colors = theme.colors || readerAppearance;
+                      return (
+                        <button
+                          key={theme.id}
+                          type="button"
+                          className={readerPrefs.theme === theme.id ? "active" : ""}
+                          onClick={() => updateReaderPrefs({ theme: theme.id })}
+                          aria-pressed={readerPrefs.theme === theme.id}
+                          title={theme.description}
+                        >
+                          <i style={{ background: colors.backgroundColor, color: colors.headingTextColor, borderColor: colors.accentColor }}>Aa</i>
+                          {theme.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p>Text size</p>
+                  <div className="sj-stepper">
+                    <button
+                      type="button"
+                      onClick={() => updateReaderPrefs({ textSizeOffset: readerPrefs.textSizeOffset - 1 })}
+                      disabled={readerPrefs.textSizeOffset <= STORY_READER_TEXT_OFFSET_MIN}
+                      aria-label="Smaller text"
+                      title="Smaller text"
+                    >
+                      A−
+                    </button>
+                    <span>{personalReaderAppearance.bodyFontSize}px</span>
+                    <button
+                      type="button"
+                      onClick={() => updateReaderPrefs({ textSizeOffset: readerPrefs.textSizeOffset + 1 })}
+                      disabled={readerPrefs.textSizeOffset >= STORY_READER_TEXT_OFFSET_MAX}
+                      aria-label="Larger text"
+                      title="Larger text"
+                    >
+                      A+
+                    </button>
+                  </div>
+                  <p>Column width</p>
+                  <div className="sj-segmented">
+                    {([["narrow", "Narrow"], ["team", "Default"], ["wide", "Wide"]] as const).map(([width, label]) => (
+                      <button
+                        key={width}
+                        type="button"
+                        className={readerPrefs.width === width ? "active" : ""}
+                        onClick={() => updateReaderPrefs({ width })}
+                        aria-pressed={readerPrefs.width === width}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    className="sj-menu-reset"
+                    onClick={() => setReaderPrefs({ theme: "team", textSizeOffset: 0, width: "team" })}
+                    disabled={readerPrefs.theme === "team" && readerPrefs.textSizeOffset === 0 && readerPrefs.width === "team"}
+                  >
+                    <Icon name="Undo2" className="h-4 w-4" /> Back to the default look
+                  </button>
+                  <small>Only you see these settings; they are saved in this browser.</small>
+                  <small>Keys: <kbd>/</kbd> search, <kbd>N</kbd> next chapter, <kbd>P</kbd> previous chapter.</small>
                 </div>
-                <button type="button" onClick={() => setStoryNavigatorCollapsed(true)} title="Collapse Story & World Navigator" aria-label="Collapse Story & World Navigator">
-                  <Icon name="ChevronLeft" className="h-4 w-4" />
-                </button>
-              </div>
-              <section className="story-navigator-collection chronology">
-                <div className="story-navigator-collection-header">
-                  <button className="story-treatment-act-toggle story-navigator-collection-toggle" onClick={() => setChronologyCollapsed((current) => !current)}>
-                    <span><Icon name="Clock3" className="h-4 w-4" /> Chronological Story</span>
-                    <b>{chapters.length}</b>
-                    <Icon name={chronologyCollapsed ? "ChevronRight" : "ChevronDown"} className="h-4 w-4" />
+              )}
+            </div>
+            <div className="sj-menu-anchor">
+              <button
+                type="button"
+                className={`sj-bar-button ${storyBarMenu === "tools" ? "active" : ""}`}
+                onClick={() => toggleStoryBarMenu("tools")}
+                aria-haspopup="menu"
+                aria-expanded={storyBarMenu === "tools"}
+                title="Threads, canon review and story tools"
+              >
+                <Icon name="Settings" className="h-4 w-4" />
+                <span>Tools</span>
+              </button>
+              {storyBarMenu === "tools" && (
+                <div className="sj-menu sj-tools-menu" role="menu">
+                  <label className="sj-menu-field">
+                    <span>Follow a thread</span>
+                    <select
+                      value={storyThread}
+                      onChange={(event) => {
+                        const term = event.target.value;
+                        setStoryBarMenu("");
+                        if (term === "all") setStoryThread("all");
+                        else if (storyScreen === "book") setStoryThread(term);
+                        else openStoryThread(term);
+                      }}
+                      aria-label="Story thread"
+                    >
+                      <option value="all">All chapters</option>
+                      {storyThreads.map((thread) => <option key={thread} value={thread}>{thread}</option>)}
+                    </select>
+                    <small>Shows only the chapters a character, place or idea runs through.</small>
+                  </label>
+                  <button type="button" role="menuitem" onClick={() => { setStoryBarMenu(""); setStoryToolsTab("review"); setStoryToolsOpen(true); }}>
+                    <Icon name="ListChecks" className="h-4 w-4" />
+                    <span>Canon review</span>
+                    <b>{canonReviewItems.length}</b>
                   </button>
                   {canEditStory && (
-                    <div className="story-navigator-collection-actions">
-                      <button type="button" onClick={() => setStoryChapterCreatorScope(activeScope)} title="Add chronological chapter" aria-label="Add chronological chapter">
-                        <Icon name="Plus" className="h-3.5 w-3.5" />
+                    <>
+                      <p>Editing</p>
+                      <button type="button" role="menuitem" onClick={() => { setStoryBarMenu(""); setStoryChapterCreatorScope(activeBookScope); }}>
+                        <Icon name="Plus" className="h-4 w-4" />
+                        <span>New chapter</span>
                       </button>
-                    </div>
+                      <button type="button" role="menuitem" onClick={() => { setStoryBarMenu(""); setStoryGuideEditorTarget({ kind: "collection" }); }}>
+                        <Icon name="Plus" className="h-4 w-4" />
+                        <span>New World Guide collection</span>
+                      </button>
+                      <button type="button" role="menuitem" onClick={() => { setStoryBarMenu(""); openStoryScribe("wholeJourney"); }}>
+                        <Icon name="Sparkles" className="h-4 w-4" />
+                        <span>Tavern Scribe</span>
+                      </button>
+                      <p>Shared look</p>
+                      <button type="button" role="menuitem" onClick={() => { setStoryBarMenu(""); setStoryToolsTab("appearance"); setStoryToolsOpen(true); }}>
+                        <Icon name="Palette" className="h-4 w-4" />
+                        <span>Reader appearance for the team</span>
+                      </button>
+                      <button type="button" role="menuitem" onClick={() => { setStoryBarMenu(""); setDialogueArtEntry(null); }}>
+                        <Icon name="Image" className="h-4 w-4" />
+                        <span>Dialogue speech bubble</span>
+                      </button>
+                    </>
                   )}
                 </div>
-                {!chronologyCollapsed && readingGroups.map(({ scope, chapters: groupChapters }) => {
-                  const collapsed = collapsedActs.includes(scope.id);
-                  return (
-                    <div key={scope.id} className="story-navigator-act-group">
-                      <button className="story-treatment-act-toggle" onClick={() => setCollapsedActs((current) => current.includes(scope.id) ? current.filter((id) => id !== scope.id) : [...current, scope.id])}>
-                        <span>{scope.label}</span>
-                        <Icon name={collapsed ? "ChevronRight" : "ChevronDown"} className="h-4 w-4" />
-                      </button>
-                      {!collapsed && groupChapters.map((chapter) => (
-                        <div key={chapter.id} className={`story-treatment-nav-chapter ${!selectedLibraryItem && activeReaderChapterId === chapter.id ? "active" : ""}`}>
-                          <div className="story-treatment-nav-chapter-row">
-                            <button onClick={() => { setSelectedLibraryItemId(""); window.setTimeout(() => scrollToStorySection(chapter.id), 40); }}>{chapter.title}</button>
-                            {canEditStory && (
-                              <div>
-                                <button type="button" onClick={() => editReaderChapter(chapter.id)} title={`Edit ${chapter.title}`} aria-label={`Edit ${chapter.title}`}>
-                                  <Icon name="Edit3" className="h-3.5 w-3.5" />
-                                </button>
-                                <button type="button" onClick={() => deleteStoryChapter(chapter)} disabled={chapters.length <= 1} title={`Delete ${chapter.title}`} aria-label={`Delete ${chapter.title}`}>
-                                  <Icon name="Trash2" className="h-3.5 w-3.5" />
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                          {readingDepth !== "overview" && chapter.pages.map((page) => (
-                            <button key={page.id || page.title} className="story-treatment-nav-beat" onClick={() => { setSelectedLibraryItemId(""); window.setTimeout(() => scrollToStorySection(chapter.id, page.id), 40); }}>
-                              {page.title}
-                            </button>
-                          ))}
-                        </div>
-                      ))}
-                    </div>
-                  );
-                })}
-              </section>
+              )}
+            </div>
+          </header>
 
-              <div className="story-navigator-divider-row">
-                <p className="story-navigator-divider">World Guide</p>
-                {canEditStory && (
-                  <button type="button" onClick={() => setStoryGuideEditorTarget({ kind: "collection" })} title="Add guide collection">
-                    <Icon name="Plus" className="h-3.5 w-3.5" /> Collection
-                  </button>
-                )}
-              </div>
-              {filteredLibrarySections.map((section) => {
-                const collapsed = collapsedLibrarySections.includes(section.id) && !normalizedStorySearch;
-                const collection = guideCollections.find((item) => item.id === section.id);
-                return (
-                  <section key={section.id} className="story-navigator-collection">
-                    <div className="story-navigator-collection-header">
-                      <button className="story-treatment-act-toggle story-navigator-collection-toggle" onClick={() => setCollapsedLibrarySections((current) => current.includes(section.id) ? current.filter((id) => id !== section.id) : [...current, section.id])}>
-                        <span>{section.label}</span>
-                        <b>{section.items.length}</b>
-                        <Icon name={collapsed ? "ChevronRight" : "ChevronDown"} className="h-4 w-4" />
-                      </button>
-                      {canEditStory && collection && (
-                        <div className="story-navigator-collection-actions">
-                          <button type="button" onClick={() => setStoryGuideEditorTarget({ kind: "page", collectionId: collection.id })} title={collection.sourceSectionId === "places" ? "Add Place" : `Add page to ${collection.title}`} aria-label={collection.sourceSectionId === "places" ? "Add Place" : `Add page to ${collection.title}`}>
-                            <Icon name="Plus" className="h-3.5 w-3.5" />
-                          </button>
-                          <button type="button" onClick={() => setStoryGuideEditorTarget({ kind: "collection", collectionId: collection.id })} title={`Edit ${collection.title}`} aria-label={`Edit ${collection.title}`}>
-                            <Icon name="Edit3" className="h-3.5 w-3.5" />
-                          </button>
-                          {collection.hiddenSourceItemIds.length > 0 && (
-                            <button type="button" onClick={() => restoreStoryGuideSourceItems(collection.id)} title={`Restore hidden pages in ${collection.title}`} aria-label={`Restore hidden pages in ${collection.title}`}>
-                              <Icon name="Undo2" className="h-3.5 w-3.5" />
-                            </button>
-                          )}
-                          <button type="button" onClick={() => deleteStoryGuideCollection(collection)} title={`Delete ${collection.title}`} aria-label={`Delete ${collection.title}`}>
-                            <Icon name="Trash2" className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                    {!collapsed && (
-                      <div className="story-library-nav-items">
-                        {section.items.length ? section.items.map((item) => (
-                          <div key={item.id} className={`story-library-nav-row ${selectedLibraryItemId === item.id ? "active" : ""}`}>
-                            <button className="story-library-nav-open" onClick={() => openLibraryItem(item)}>
-                              <span>{item.title}</span>
-                              <small>{item.eyebrow}</small>
-                            </button>
-                            {canEditStory && (
-                              <div className="story-library-nav-actions">
-                                {canEditStory && (<>
-                                  {item.customPage && (
-                                    <button type="button" onClick={() => setStoryGuideEditorTarget({ kind: "page", collectionId: section.id, pageId: item.customPage?.id })} title={`Edit ${item.title}`} aria-label={`Edit ${item.title}`}>
-                                      <Icon name="Edit3" className="h-3.5 w-3.5" />
-                                    </button>
-                                  )}
-                                  <button type="button" onClick={() => deleteStoryGuideItem(section.id, item)} title={`Remove ${item.title}`} aria-label={`Remove ${item.title}`}>
-                                    <Icon name="Trash2" className="h-3.5 w-3.5" />
-                                  </button>
-                                </>)}
-                              </div>
-                            )}
-                          </div>
-                        )) : <span className="story-library-no-results">No matches</span>}
-                      </div>
-                    )}
-                  </section>
-                );
-              })}
-              </>)}
-            </aside>
+          <div
+            className="story-treatment-progress"
+            aria-hidden={storyScreen !== "book"}
+            aria-label={storyScreen === "book" ? `Reading progress ${Math.round(readingProgress)} percent` : undefined}
+          >
+            <span style={{ width: `${storyScreen === "book" ? readingProgress : 0}%` }} />
+          </div>
+
+          {storyScreen === "library" ? (
+            <StoryLibraryHome
+              title={storyJourney.title || "The Story of Tales of the Tavern"}
+              description={storyJourney.description || "The complete story of Tales of the Tavern in chronological order."}
+              bookSummaries={bookSummaries}
+              completedChapterIds={completedChapterIds}
+              continueTarget={continueTarget}
+              guideTiles={guideTiles}
+              threads={libraryThreads}
+              expandedBooks={expandedLibraryBooks}
+              canEdit={canEditStory}
+              onToggleBook={toggleLibraryBook}
+              onContinue={() => continueTarget && showChapterInReader(continueTarget.chapter, undefined, continueTarget.book.id)}
+              onOpenBook={(book, chapterId) => openBook(book, chapterId)}
+              onOpenChapter={(chapterId) => {
+                const chapter = chapters.find((item) => item.id === chapterId);
+                if (chapter) {
+                  setStoryThread("all");
+                  showChapterInReader(chapter, undefined, storyChapterScope(chapter));
+                }
+              }}
+              onToggleChapterRead={toggleChapterRead}
+              onOpenCollection={openGuideCollection}
+              onOpenThread={openStoryThread}
+              onOpenSearch={() => setStorySearchOpen(true)}
+              onAddChapter={(book) => setStoryChapterCreatorScope(book)}
+              onAddCollection={() => setStoryGuideEditorTarget({ kind: "collection" })}
+            />
+          ) : storyScreen === "collection" && activeCollectionSection ? (
+            <StoryGuideCollectionPage
+              key={activeCollectionSection.id}
+              label={activeCollectionSection.label}
+              description={activeCollectionSection.description}
+              icon={storyGuideSectionIcon(activeCollectionSection)}
+              cards={activeCollectionCards}
+              hiddenCount={activeCollectionRecord?.hiddenSourceItemIds.length || 0}
+              canEdit={canEditStory}
+              editable={Boolean(activeCollectionRecord)}
+              addLabel={activeCollectionRecord?.sourceSectionId === "places" ? "Add place" : "Add page"}
+              onOpenCard={(id) => {
+                const item = activeCollectionSection.items.find((candidate) => candidate.id === id);
+                if (item) openLibraryItem(item);
+              }}
+              onAddPage={() => setStoryGuideEditorTarget({ kind: "page", collectionId: activeCollectionSection.id })}
+              onEditCollection={() => setStoryGuideEditorTarget({ kind: "collection", collectionId: activeCollectionSection.id })}
+              onDeleteCollection={() => activeCollectionRecord && deleteStoryGuideCollection(activeCollectionRecord)}
+              onRestoreHidden={() => restoreStoryGuideSourceItems(activeCollectionSection.id)}
+              onEditCard={(id) => {
+                const item = activeCollectionSection.items.find((candidate) => candidate.id === id);
+                if (item?.customPage) setStoryGuideEditorTarget({ kind: "page", collectionId: activeCollectionSection.id, pageId: item.customPage.id });
+              }}
+              onRemoveCard={(id) => {
+                const item = activeCollectionSection.items.find((candidate) => candidate.id === id);
+                if (item) deleteStoryGuideItem(activeCollectionSection.id, item);
+              }}
+            />
+          ) : (
+          <div className={`story-treatment-layout ${storyInspectorCollapsed ? "story-inspector-is-collapsed" : ""} ${storyNavigatorCollapsed ? "story-navigator-is-collapsed" : ""}`}>
+            {selectedLibraryItem ? (
+              <StoryGuideRail
+                collapsed={storyNavigatorCollapsed}
+                sectionId={selectedLibrarySection?.id || ""}
+                sectionLabel={selectedLibrarySection?.label || "World Guide"}
+                items={(selectedLibrarySection?.items || []).map((item) => ({ id: item.id, title: item.title, eyebrow: item.eyebrow }))}
+                activeItemId={selectedLibraryItem.id}
+                guideTiles={guideTiles}
+                onToggleCollapsed={() => setStoryNavigatorCollapsed((current) => !current)}
+                onOpenItem={(itemId) => {
+                  const item = selectedLibrarySection?.items.find((candidate) => candidate.id === itemId);
+                  if (item) openLibraryItem(item);
+                  if (isSmallStoryScreen()) setStoryNavigatorCollapsed(true);
+                }}
+                onOpenCollection={openGuideCollection}
+              />
+            ) : (
+              <StoryBookRail
+                collapsed={storyNavigatorCollapsed}
+                heading={storyBookDisplayTitle(activeBook)}
+                eyebrow={activeBookDefinition ? activeBookDefinition.eyebrow : "Chronological order"}
+                groups={railGroups}
+                activeChapterId={activeReaderChapterId}
+                completedChapterIds={completedChapterIds}
+                showSequences={readingDepth !== "overview"}
+                canEdit={canEditStory}
+                threadFilter={storyThread === "all" ? "" : storyThread}
+                guideTiles={guideTiles}
+                onToggleCollapsed={() => setStoryNavigatorCollapsed((current) => !current)}
+                onClearThread={() => setStoryThread("all")}
+                onOpenChapter={(chapterId, pageId) => {
+                  openChapter(chapterId, pageId);
+                  if (isSmallStoryScreen()) setStoryNavigatorCollapsed(true);
+                }}
+                onToggleRead={toggleChapterRead}
+                onEditChapter={editReaderChapter}
+                onMoveChapter={moveChapterInBook}
+                onMoveChapterToBook={moveChapterToOtherBook}
+                onChapterImages={openChapterImages}
+                onDeleteChapter={(chapterId) => {
+                  const chapter = chapters.find((item) => item.id === chapterId);
+                  if (chapter) deleteStoryChapter(chapter);
+                }}
+                onAddChapter={(book) => setStoryChapterCreatorScope(book)}
+                onOpenCollection={openGuideCollection}
+              />
+            )}
 
             <LoreKeywordHoverBoundary
               additionalKeywords={storyInspectorKeywords}
@@ -3791,6 +4221,7 @@ export function StoryJourneyPage({
                 )
               ) : (
                 <>
+              {activeBook === "all" && (
               <header className="story-treatment-titlepage" data-story-narration-block>
                 <p>Tales of the Tavern · Story Reader</p>
                 <h1 className="font-display">{storyJourney.title || "The Story of Tales of the Tavern"}</h1>
@@ -3801,15 +4232,53 @@ export function StoryJourneyPage({
                   <strong>{readingDepth} reading depth</strong>
                 </div>
               </header>
+              )}
+
+              {storyThread !== "all" && (
+                <div className="sj-thread-banner">
+                  <Icon name="GitBranch" className="h-4 w-4" />
+                  <p>
+                    Following <strong>{storyThread}</strong>: {readingChapters.length} {readingChapters.length === 1 ? "chapter" : "chapters"}
+                    {activeBook === "all" ? " across the whole story" : ` in ${storyBookDefinition(activeBook).title}`}.
+                  </p>
+                  {activeBook !== "all" && (
+                    <button type="button" onClick={() => openStoryThread(storyThread)}>Across the whole story</button>
+                  )}
+                  <button type="button" onClick={() => setStoryThread("all")}>Show every chapter</button>
+                </div>
+              )}
 
               {!readingChapters.length ? (
-                <section className="story-treatment-empty">
-                  <Icon name="Search" className="h-8 w-8" />
-                  <h2>No story sections match.</h2>
-                  <p>Clear the search or choose another story thread.</p>
+                <section className="story-treatment-empty sj-book-empty">
+                  <Icon name={storyThread !== "all" ? "GitBranch" : "Feather"} className="h-8 w-8" />
+                  {storyThread !== "all" ? (
+                    <>
+                      <h2>No chapter here follows “{storyThread}”.</h2>
+                      <p>Try the whole story, or show every chapter of this book.</p>
+                      <div>
+                        {activeBook !== "all" && <button type="button" className="sj-button" onClick={() => openStoryThread(storyThread)}>Across the whole story</button>}
+                        <button type="button" className="sj-button quiet" onClick={() => setStoryThread("all")}>Show every chapter</button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <h2>{activeBookDefinition ? activeBookDefinition.emptyHint : "The story has no chapters yet."}</h2>
+                      <p>{canEditStory ? "Write the first chapter to start this book." : "This part of the story is still being written."}</p>
+                      <div>
+                        {canEditStory && (
+                          <button type="button" className="sj-button primary" onClick={() => setStoryChapterCreatorScope(activeBookScope)}>
+                            <Icon name="Plus" className="h-4 w-4" /> Write the first chapter
+                          </button>
+                        )}
+                        <button type="button" className="sj-button quiet" onClick={goToStoryLibrary}>
+                          <Icon name="Library" className="h-4 w-4" /> Back to the library
+                        </button>
+                      </div>
+                    </>
+                  )}
                 </section>
               ) : readingGroups.map(({ scope, chapters: groupChapters }) => {
-                const scopeCollapsed = collapsedReaderScopes.includes(scope.id);
+                const scopeCollapsed = activeBook === "all" && collapsedReaderScopes.includes(scope.id);
                 return (
                 <section
                   key={scope.id}
@@ -3831,7 +4300,15 @@ export function StoryJourneyPage({
                       <Icon name={scopeCollapsed ? "ChevronRight" : "ChevronDown"} className="h-4 w-4" />
                     </button>
                   </header>
-                  {groupChapters.map((chapter, chapterIndex) => (
+                  {activeBook !== "all" && (
+                    <p className="sj-book-facts">
+                      <span>{groupChapters.length} {groupChapters.length === 1 ? "chapter" : "chapters"}</span>
+                      <span>{formatReadingTime(activeBookMinutes)}</span>
+                      <span>{activeBookReadCount ? `${activeBookReadCount} of ${groupChapters.length} read` : "Not started"}</span>
+                    </p>
+                  )}
+                  {groupChapters.map((chapter, chapterIndex) => {
+                    return (
                     <StoryTreatmentChapter
                       key={chapter.id}
                       chapter={chapter}
@@ -3863,11 +4340,42 @@ export function StoryJourneyPage({
                       narrationStatus={speechifyStatus}
                       collapsed={collapsedReaderChapterIds.includes(chapter.id)}
                       onToggleCollapsed={() => toggleReaderChapter(chapter.id)}
+                      read={completedChapterIds.includes(chapter.id)}
+                      onToggleRead={() => toggleChapterRead(chapter.id)}
+                      positionLabel={`Chapter ${chapterIndex + 1} of ${groupChapters.length}`}
+                      onManageImages={() => openChapterImages(chapter.id)}
                     />
-                  ))}
+                    );
+                  })}
                 </section>
                 );
               })}
+
+              {readingChapters.length > 0 && (
+                <footer className="sj-book-end">
+                  <p className="sj-eyebrow">
+                    {storyThread !== "all" ? "End of this thread" : activeBookDefinition ? `End of ${activeBookDefinition.title}` : "End of the story so far"}
+                  </p>
+                  <h2 className="font-display">
+                    {storyThread === "all" && nextBookSummary
+                      ? `Next: ${storyBookDisplayTitle(nextBookSummary.book.id)}`
+                      : activeBookReadCount === readingChapters.length ? "All caught up." : "That is everything written so far."}
+                  </h2>
+                  <div>
+                    {storyThread === "all" && nextBookSummary && (
+                      <button type="button" className="sj-button primary" onClick={() => openBook(nextBookSummary.book.id)}>
+                        Continue to {nextBookSummary.book.title} <Icon name="ArrowRight" className="h-4 w-4" />
+                      </button>
+                    )}
+                    <button type="button" className="sj-button quiet" onClick={goToStoryLibrary}>
+                      <Icon name="Library" className="h-4 w-4" /> Back to the library
+                    </button>
+                    <button type="button" className="sj-button quiet" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}>
+                      <Icon name="ArrowUp" className="h-4 w-4" /> Top of the book
+                    </button>
+                  </div>
+                </footer>
+              )}
                 </>
               )}
               </main>
@@ -3884,8 +4392,31 @@ export function StoryJourneyPage({
               onAddArt={openStoryInspectorArtManager}
             />
           </div>
+          )}
         </section>
-      )}
+
+        <div className={`sj-overlays sj-tokens ${readerIsLight ? "sj-light" : "sj-dark"}`} style={readerAppearanceStyle}>
+          {storySearchOpen && (
+            <StorySearchOverlay
+              query={storySearch}
+              results={storySearchResults}
+              onQueryChange={setStorySearch}
+              onOpenResult={openStorySearchResult}
+              onClose={() => setStorySearchOpen(false)}
+            />
+          )}
+          {storyNotice && (
+            <div className="sj-notice" role="status" key={storyNotice.nonce}>
+              <span>{storyNotice.message}</span>
+              {storyNotice.actionLabel && (
+                <button type="button" onClick={() => { storyNotice.onAction?.(); setStoryNotice(null); }}>{storyNotice.actionLabel}</button>
+              )}
+              <button type="button" className="sj-notice-close" onClick={() => setStoryNotice(null)} aria-label="Dismiss" title="Dismiss">
+                <Icon name="X" className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
 
       {selectedLore && (
         <aside className="story-lore-panel">
@@ -4004,45 +4535,48 @@ export function StoryJourneyPage({
           </div>
         </div>
       )}
-      {imageManagerOpen && (
+      {chapterImagesChapter && canEditStory && (
         <ImageManagerModal
-          title={`${selectedChapter.title} Image Manager`}
-          subtitle="Assign, import, upload, download, and frame this chapter cover plus the current story page image."
+          title={`${chapterImagesChapter.title}: cover and images`}
+          subtitle="Set the chapter cover and an image for each sequence. They appear in the reader above the text they belong to."
           slots={[
             {
               id: "chapterCover",
-              label: "Chapter Cover Image",
-              description: "The preview/cover art for this story chapter.",
-              imageUrl: selectedChapter.coverImageUrl || "",
-              imageFit: selectedChapter.coverImageFit,
+              label: "Chapter cover",
+              description: "Shown at the top of the chapter.",
+              imageUrl: chapterImagesChapter.coverImageUrl || "",
+              imageFit: chapterImagesChapter.coverImageFit,
               frameWidth: 360,
               frameHeight: 200,
               uploadNameContext: {
-                subjectName: selectedChapter.title,
+                subjectName: chapterImagesChapter.title,
                 categoryName: "Story Journey",
                 slotName: "Chapter Cover",
                 sourceType: "Story Chapter"
               }
             },
-            {
-              id: "pageImage",
-              label: `Page Image: ${currentPage.title}`,
-              description: "The image used on the currently selected storybook page.",
-              imageUrl: currentPage.imageUrl || "",
-              imageFit: currentPage.imageFit,
+            ...chapterImagesChapter.pages.map((page, pageIndex) => ({
+              id: `page:${page.id || `${chapterImagesChapter.id}-page-${pageIndex + 1}`}`,
+              label: `Sequence ${pageIndex + 1}: ${page.title}`,
+              description: "Shown above this sequence.",
+              imageUrl: page.imageUrl || "",
+              imageFit: page.imageFit,
               frameWidth: 340,
               frameHeight: 240,
               uploadNameContext: {
-                subjectName: selectedChapter.title,
+                subjectName: chapterImagesChapter.title,
                 categoryName: "Story Journey",
-                slotName: currentPage.title || `Page ${currentPageIndex + 1}`,
+                slotName: page.title || `Sequence ${pageIndex + 1}`,
                 sourceType: "Story Page"
               }
-            }
+            }))
           ]}
-          onClose={() => setImageManagerOpen(false)}
-          onSave={saveStoryImageManager}
-          onAutoSave={persistStoryImageManager}
+          onClose={() => setChapterImagesId("")}
+          onSave={(slots) => {
+            persistChapterImages(slots);
+            setChapterImagesId("");
+          }}
+          onAutoSave={persistChapterImages}
         />
       )}
       {storyInspectorEditSubject && storyInspectorManagerSlot && (
@@ -4305,9 +4839,9 @@ function StoryChronologyEditorModal({
         </header>
         <div className="story-guide-editor-fields">
           <label>
-            <span>Act / story section</span>
+            <span>Book</span>
             <select value={scope} onChange={(event) => setScope(event.target.value as StoryJourneyScope)}>
-              {storyJourneyScopeOptions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+              {storyJourneyScopeOptions.map((option) => <option key={option.id} value={option.id}>{storyBookDisplayTitle(option.id)}</option>)}
             </select>
           </label>
           <label>
@@ -5165,7 +5699,11 @@ function StoryTreatmentChapter({
   narrationLabel,
   narrationStatus,
   collapsed,
-  onToggleCollapsed
+  onToggleCollapsed,
+  read,
+  onToggleRead,
+  positionLabel,
+  onManageImages
 }: {
   chapter: StoryChapter;
   chapterIndex: number;
@@ -5196,9 +5734,17 @@ function StoryTreatmentChapter({
   narrationStatus: "idle" | "connecting" | "playing" | "paused" | "error";
   collapsed: boolean;
   onToggleCollapsed: () => void;
+  read: boolean;
+  onToggleRead: () => void;
+  positionLabel: string;
+  onManageImages: () => void;
 }) {
   const visibleChapter = draft || chapter;
   const editing = Boolean(draft && canEdit);
+  const chapterMinutes = readingMinutes(chapterWordCount(visibleChapter, readingDepth));
+  const soloSequence = !editing && visibleChapter.pages.length === 1;
+  const repeatsChapterTitle = soloSequence
+    && normalizeTerm(visibleChapter.pages[0].title) === normalizeTerm(visibleChapter.title);
   const hideRedundantStandardIntro = readingDepth === "standard" && !editing && isRedundantStoryChapterIntro(visibleChapter);
   const [transferOpen, setTransferOpen] = useState(false);
   const [sectionCopied, setSectionCopied] = useState(false);
@@ -5335,9 +5881,14 @@ function StoryTreatmentChapter({
                 <Icon name={sectionCopied ? "CircleCheck" : "Copy"} className="h-4 w-4" />
                 {sectionCopied ? "Copied" : "Copy Section"}
               </button>
+              <button type="button" onClick={onToggleRead} aria-pressed={read}>
+                <Icon name={read ? "CircleCheck" : "CircleDashed"} className="h-4 w-4" />
+                {read ? "Mark Unread" : "Mark Read"}
+              </button>
               {canEdit && (
                 <>
                   <button onClick={onScribeChapter}><Icon name="Sparkles" className="h-4 w-4" /> Scribe</button>
+                  <button onClick={onManageImages}><Icon name="Image" className="h-4 w-4" /> Images</button>
                   <button onClick={onEdit}><Icon name="Edit3" className="h-4 w-4" /> Edit</button>
                 </>
               )}
@@ -5345,6 +5896,47 @@ function StoryTreatmentChapter({
           </details>
         )}
       </header>
+
+      {/* Everything below that is not a narration block stays out of the read-aloud text. */}
+      {!editing && (
+        <p className="sj-chapter-meta">
+          <span>{positionLabel}</span>
+          <span>{chapterMinutes ? `${chapterMinutes} min read` : "Not written yet"}</span>
+          {readingDepth !== "overview" && visibleChapter.pages.length > 1 && <span>{visibleChapter.pages.length} sequences</span>}
+          {read && <span className="sj-chapter-meta-read"><Icon name="Check" className="h-3.5 w-3.5" /> Read</span>}
+        </p>
+      )}
+      {!editing && visibleChapter.coverImageUrl && (
+        <figure className="sj-chapter-cover">
+          <DriveAwareImage src={visibleChapter.coverImageUrl} alt="" loading="lazy" draggable={false} style={imageFitToStyle(visibleChapter.coverImageFit)} />
+        </figure>
+      )}
+
+      {editing && (
+        <section className="sj-inline-placement">
+          <label>
+            <span>Book</span>
+            <select
+              value={storyChapterScope(visibleChapter)}
+              onChange={(event) => onDraftChange({ scope: normalizeStoryJourneyScope(event.target.value) })}
+              aria-label="Book this chapter belongs to"
+            >
+              {STORY_BOOK_ORDER.map((bookId) => <option key={bookId} value={bookId}>{storyBookDisplayTitle(bookId)}</option>)}
+            </select>
+          </label>
+          <label>
+            <span>Reveal level</span>
+            <select
+              value={visibleChapter.revealLevel}
+              onChange={(event) => onDraftChange({ revealLevel: event.target.value as StoryChapter["revealLevel"] })}
+              aria-label="Reveal level"
+            >
+              {storyRevealLevels.map((level) => <option key={level} value={level}>{level}</option>)}
+            </select>
+          </label>
+          <small>Changing the book moves this chapter to the end of that book when you save.</small>
+        </section>
+      )}
 
       {editing ? (
         <section className="story-inline-rich-field story-inline-overview-field">
@@ -5366,7 +5958,7 @@ function StoryTreatmentChapter({
       )}
 
       {readingDepth !== "overview" && visibleChapter.pages.map((page, pageIndex) => (
-        <section key={page.id || page.title} id={`story-beat-${page.id || `${visibleChapter.id}-page-${pageIndex + 1}`}`} className={`story-treatment-beat ${editing ? "inline-editing" : ""}`}>
+        <section key={page.id || page.title} id={`story-beat-${page.id || `${visibleChapter.id}-page-${pageIndex + 1}`}`} className={`story-treatment-beat ${editing ? "inline-editing" : ""} ${soloSequence ? "sj-beat-solo" : ""} ${repeatsChapterTitle ? "sj-beat-title-repeat" : ""}`}>
           <div className="story-treatment-beat-heading">
             <span>Sequence {pageIndex + 1}</span>
             {!editing ? (
@@ -5401,6 +5993,13 @@ function StoryTreatmentChapter({
             />
           ) : (
             <h3 data-story-narration-block>{page.title}</h3>
+          )}
+
+          {!editing && page.imageUrl && (
+            <figure className="sj-beat-image">
+              <DriveAwareImage src={page.imageUrl} alt={page.caption || ""} loading="lazy" draggable={false} style={imageFitToStyle(page.imageFit)} />
+              {page.caption && <figcaption>{page.caption}</figcaption>}
+            </figure>
           )}
 
           <div
@@ -5512,9 +6111,34 @@ function StoryTreatmentChapter({
           <div><strong>Canon gap</strong><span>This future section is still a direction, not a complete sequence of documented events.</span></div>
         </aside>
       )}
+
+      {!editing && (
+        <footer className="sj-chapter-footer" data-story-chapter-end={chapter.id}>
+          <button
+            type="button"
+            className={`sj-chapter-read ${read ? "is-read" : ""}`}
+            onClick={onToggleRead}
+            aria-pressed={read}
+            title={read ? "Mark this chapter as unread" : "Mark this chapter as read"}
+          >
+            <Icon name={read ? "Check" : "CircleDashed"} className="h-4 w-4" />
+            {read ? "Read" : "Mark as read"}
+          </button>
+          <span>{positionLabel}</span>
+        </footer>
+      )}
     </article>
   );
 }
+
+const storyRevealLevels: Array<StoryChapter["revealLevel"]> = [
+  "Ancient History",
+  "Pre-Game",
+  "Player-Facing",
+  "Hidden Truth",
+  "Minor Spoiler",
+  "Major Spoiler"
+];
 
 function StorySectionTransferModal({
   chapter,
@@ -7836,34 +8460,9 @@ function buildCanonReviewItems(chapters: StoryChapter[], entries: LoreEntry[]): 
   return items;
 }
 
-function normalizeStoryJourneyScope(value: unknown): StoryJourneyScope {
-  if (value === "history" || value === "act1" || value === "act2" || value === "act3") return value;
-  return "history";
-}
-
 function chaptersForScope(chapters: StoryChapter[], scope: StoryJourneyScope) {
   if (scope === "history") return chapters;
   return chapters.filter((chapter) => storyChapterScope(chapter) === scope);
-}
-
-function storyChapterScope(chapter: StoryChapter): StoryJourneyScope {
-  if (chapter.scope) return normalizeStoryJourneyScope(chapter.scope);
-  const haystack = normalizeTerm([
-    chapter.id,
-    chapter.title,
-    chapter.subtitle,
-    chapter.era,
-    chapter.timelineStartLabel,
-    chapter.timelineEndLabel,
-    chapter.shortDescription,
-    ...chapter.relatedLore,
-    ...chapter.pages.flatMap((page) => [page.title, ...page.relatedLore])
-  ].join(" "));
-
-  if (/\bact\s*1\b/.test(haystack) || haystack.includes("act-one")) return "act1";
-  if (/\bact\s*2\b/.test(haystack) || haystack.includes("act-two")) return "act2";
-  if (/\bact\s*3\b/.test(haystack) || haystack.includes("act-three") || haystack.includes("final act")) return "act3";
-  return "history";
 }
 
 function buildScopeCounts(chapters: StoryChapter[]): Record<StoryJourneyScope, number> {
@@ -7932,15 +8531,21 @@ function loadStoryJourneyState(chapters: StoryChapter[]): StoryJourneyState {
     const stored = localStorage.getItem(STORY_JOURNEY_STATE_KEY);
     if (!stored) return createDefaultStoryJourneyState(chapters);
     const parsed = JSON.parse(stored) as Partial<StoryJourneyState>;
+    const selectedChapterId = chapters.some((chapter) => chapter.id === parsed.selectedChapterId)
+      ? String(parsed.selectedChapterId)
+      : chapters[0].id;
+    // Progress saved before the library existed has no view: those readers arrive at the library first.
+    const lastChapterId = chapters.some((chapter) => chapter.id === parsed.lastChapterId) ? String(parsed.lastChapterId) : "";
     return {
-      selectedChapterId: chapters.some((chapter) => chapter.id === parsed.selectedChapterId)
-        ? String(parsed.selectedChapterId)
-        : chapters[0].id,
+      selectedChapterId,
       activeScope: normalizeStoryJourneyScope(parsed.activeScope),
       pageByChapter: typeof parsed.pageByChapter === "object" && parsed.pageByChapter !== null ? parsed.pageByChapter as Record<string, number> : {},
       completedChapterIds: Array.isArray(parsed.completedChapterIds)
         ? parsed.completedChapterIds.filter((id): id is string => typeof id === "string")
-        : []
+        : [],
+      view: parsed.view === "book" && lastChapterId ? "book" : "library",
+      book: normalizeStoryReaderBook(parsed.book),
+      lastChapterId
     };
   } catch {
     return createDefaultStoryJourneyState(chapters);
@@ -7960,7 +8565,10 @@ function createDefaultStoryJourneyState(chapters = defaultStoryChapters): StoryJ
     selectedChapterId: chapters[0].id,
     activeScope: "history",
     pageByChapter: {},
-    completedChapterIds: []
+    completedChapterIds: [],
+    view: "library",
+    book: "all",
+    lastChapterId: ""
   };
 }
 
@@ -8106,7 +8714,10 @@ function normalizeStoryPage(value: Partial<StoryPage>, fallbackId: string): Stor
     threads: normalizeTermList(value.threads),
     callouts: Array.isArray(value.callouts) ? value.callouts : [],
     sourceRecords: Array.isArray(value.sourceRecords) ? value.sourceRecords : [],
-    developerNotes: editableString(value.developerNotes, "") || undefined
+    developerNotes: editableString(value.developerNotes, "") || undefined,
+    dialogueSpriteOverrides: value.dialogueSpriteOverrides && Object.keys(value.dialogueSpriteOverrides).length
+      ? value.dialogueSpriteOverrides
+      : undefined
   };
 }
 
