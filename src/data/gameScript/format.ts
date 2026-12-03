@@ -84,6 +84,8 @@ export interface ScriptChapter {
   /** Two or three sentences. Shown at every reading depth. */
   summary: string;
   scope: StoryJourneyScope;
+  /** A side job: optional, taken between main quests. It is shelved after its act's main quests. */
+  side?: boolean;
   reveal?: StoryJourneyRevealLevel;
   lore: string[];
   beats: ScriptBeat[];
@@ -100,11 +102,15 @@ const bookEra: Record<StoryJourneyScope, string> = {
 };
 
 export function buildScriptChapters(chapters: ScriptChapter[]): StoryJourneyChapterRecord[] {
-  const perBook = new Map<StoryJourneyScope, number>();
+  // Main quests and side jobs are numbered separately: "Act I · Quest 3", "Act I · Side job 3".
+  const perBook = new Map<string, number>();
   return chapters.map((chapter) => {
-    const order = (perBook.get(chapter.scope) || 0) + 1;
-    perBook.set(chapter.scope, order);
-    const label = chapter.scope === "history" ? `Before the game · ${order}` : `${bookEra[chapter.scope].split(" · ")[0]} · Quest ${order}`;
+    const shelf = `${chapter.scope}:${chapter.side ? "side" : "main"}`;
+    const order = (perBook.get(shelf) || 0) + 1;
+    perBook.set(shelf, order);
+    const label = chapter.scope === "history"
+      ? `Before the game · ${order}`
+      : `${bookEra[chapter.scope].split(" · ")[0]} · ${chapter.side ? "Side job" : "Quest"} ${order}`;
     const pages: StoryJourneyPageRecord[] = chapter.beats.map((beat, index) => {
       const pageId = `${chapter.id}-beat-${index + 1}`;
       const lore = Array.from(new Set([...(beat.lore || []), ...chapter.lore]));

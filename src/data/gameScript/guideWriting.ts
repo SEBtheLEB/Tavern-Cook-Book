@@ -103,7 +103,7 @@ Use a note only when the words could be read two ways. Good notes are physical: 
       body: `## Books
 
 - **Before the game:** the history, told the way people in the world tell it, with where the player can find each piece.
-- **Act I:** fifteen quests, in play order.
+- **Act I:** fifteen main quests in play order, then eleven side jobs. A side job says *Side job* under its title, with where it is and when it opens.
 - **Acts II and III:** direction only. One chapter each, to write toward.
 
 ## Reading depths
@@ -157,6 +157,25 @@ Use a note only when the words could be read two ways. Good notes are physical: 
 - **Cedric's cookies are a second page**, not the Queen's.
 - **Lady Kiko** as the default teller of the oldest story.
 
+## Added by the side jobs
+
+- **Ressa in the empty chair**, and the three answers for who the chair is for.
+- **The thirteenth Purfox** as the sweet note only Tohm can taste, and a bonus for cooking a recipe to the exact count.
+- **The kept bottle** of Healthy Ale: Oswin gives Gwen one, and notices at the end whether she still has it.
+- **Momon's grandmother** sang the landing song on the island, before any landing.
+- **Momon takes his plate in** and sets it at his own table's empty chair.
+- **Mona and Kap's boat.** She asks if it goes somewhere. The boat is named The Chef.
+- **Bug's shop**, selling village things lifted back from the caverns.
+- **Hinge**, the unfrosted beetle Brambrake is hiding.
+- **Cedric's letters**, unopened, under a wages tag in a rounded hand.
+- **Residue as a lure.**
+- **The gentle man's barley**, and the pendant he takes off. He still has no name.
+
+## Villagers checked against their entries
+
+- **Momon** is the farmer and **Mona** the orchardist who dreams of leaving, as their entries say.
+- **Lady Kiko** is written warm and hands-on (she takes Gwen's face in both paws). Her entry calls her a mysterious but trusted presence. Change her lines in Full Plates and The Empty Chair if she should be more distant.
+
 ## Left open on purpose
 
 - **Does the Ant Queen die?** Written as in the first draft (she does). See the last quest.
@@ -172,7 +191,7 @@ Use a note only when the words could be read two ways. Good notes are physical: 
 export const questsCollection: ScriptGuideCollection = {
   id: "quests",
   title: "Quests",
-  description: "Act I at a glance, the card to fill in before writing a quest, and side jobs waiting to be written.",
+  description: "Act I at a glance: the main quests, the side jobs, and the card to fill in before writing a new one.",
   pages: [
     {
       title: "Act I quest list",
@@ -202,6 +221,10 @@ export const questsCollection: ScriptGuideCollection = {
 
 - **14. The Oldest Story.** The village under ice. *Lillia's name; the hive opens.*
 - **15. The Queen Beneath the Frost.** The hive. Two-phase boss. *The Blizzard Meal page.*
+
+## Side jobs
+
+Eleven, written out after the main quests in the Act I book. See *Act I side jobs* for where each is and when it opens.
 
 ## The line through all of it
 
@@ -241,29 +264,40 @@ Each quest hands Gwen one piece of the same sentence: *the cold is a meal, someo
 - **Secret touched.** The caves are freezing. Not said.`
     },
     {
-      title: "Side jobs to write",
-      kind: "Seeds",
-      summary: "Small quests the Act I world is already asking for. Each is one card long. None is canon until you write it.",
-      tags: ["side quests", "ideas"],
+      title: "Act I side jobs",
+      kind: "Side quests",
+      summary: "The eleven side jobs, where each one is, when it opens, and the one thing it shows. They are written out in the Act I book, after the main quests.",
+      tags: ["act 1", "side quests", "structure"],
       body: `## Village
 
-- **The Empty Chair.** Lady Kiko wants the feast table set properly and one chair keeps being taken. Whoever keeps sitting in it has a reason. *Touches: the chair is for whoever is late.*
-- **Thirteen, Not Twelve.** Tohm sends a dish back for being one Purfox short. Find the thirteenth in a frozen thicket. *Teaches: he can taste it, and that he counts.*
-- **Healthy Ale.** Oswin needs a taster for a new batch and Gwen should not be the one to do it. Find someone else, or do it anyway. *Touches: her habit, lightly, with no lecture.*
-- **The Fifth Verse.** A child asks why the landing song stops early. Three elders give three answers. None has the words. *Touches: the forgotten exodus. No answer this act.*
+- **The Empty Chair.** Lady Kiko, the square. Opens after the Cook Battle. *What the free chair is for.*
+- **Thirteen, Not Twelve.** Tohm, the tavern. Opens after Tohm's List. *He can taste one missing Purfox. Exact recipes last longer.*
+- **The Fifth Verse.** A child, the crate stage. Opens after Full Plates. *The landing song is older than the landing.*
+- **The Gentle Man.** The loft over the mill. Opens after Until Sunrise. *One small bowl; a pendant taken off.*
 
 ## Woods
 
-- **A Plate for Her Lot.** A farmer's offering dish keeps coming back frosted. Stake it out at night. *Shows: workers carrying residue to the plates.*
-- **Kap's New Boat.** Kap needs planks, pitch and one thing he will not name. It is a figurehead of Gwen. It is not flattering.
-- **Bug Owes Me Lunch.** The miller wants his lunch back. Bug has eaten it. Bug offers something stolen from the caverns instead. *Opens: Bug as a seller.*
-- **No Bugs in Here.** Brambrake has a bug in his house and will not admit it. Remove it without his seeing you do it.
+- **A Plate for Her Lot.** Momon, the farm. Opens after Tohm's List. *The hive is serving the cold on the village's plates.*
+- **Kap's New Boat.** Kap and Mona, the pond and the orchard. Opens after A Fish for the Chef. *The boat is not for the pond.*
+- **Bug Owes Me Lunch.** The miller and Bug. Opens after A Goblin Called Bug. *Bug's shop.*
+- **No Bugs in Here.** Brambrake's house. Opens after My Side of the Gate. *Hinge.*
 
 ## North
 
-- **Friends Price.** Cedric will halve one price if Gwen delivers a letter to Management. Nobody has ever collected one. *Touches: who is paying him.*
-- **Wrong Smell.** Cedar wants proof that Tohm's cooking and the residue differ. Cook the same dish for her twice: once normally, once with a pinch of residue. *Touches: it is close. Too close.*
-- **The Gentle Man.** The man from the traders' camp cannot sleep and is afraid of the moon. Cook him something that lets him. *Uses: a true meal as mercy.*`
+- **Friends Price.** Cedric, the caverns. Opens after Management. *Nobody reads his letters.*
+- **Healthy Ale.** Oswin's workshop. Opens after The Ones Who Hit First. *A recipe, and one bottle to keep.*
+- **Wrong Smell.** Cedar and Lyra's camp. Opens after The Ones Who Hit First. *Different cooks, same kitchen.*
+
+## What a side job is for
+
+A side job does not move the main line. It shows one corner of the world the main quests walk past, and it leaves something small behind: a recipe, a shop, a greeting, a plate taken indoors.
+
+## Rules these follow
+
+- Two beats: the ask, and the turn.
+- The turn is never a bigger fight. It is the job becoming something other than what was asked.
+- Three of them end by not doing the thing: the chair stays taken, the bug stays, the song stays unfinished.
+- Each goes near one entry in the Secrets ledger and stops short of it.`
     }
   ]
 };
