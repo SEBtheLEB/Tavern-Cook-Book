@@ -33,7 +33,7 @@ Each journal has its own chapters, its own World Guide and its own reading place
 **The Game Script journal** has:
 
 - **Before the game**: the history, told the way people in the world tell it, with where the player finds each piece.
-- **Act I**: fifteen quests in play order. **Acts II and III**: one direction chapter each.
+- **Act I**: fifteen main quests in play order, then eleven side jobs (marked *Side job*, with where each is and when it opens). **Acts II and III**: one direction chapter each.
 - **World Guide**: a **Writers' Room** (house style, the script-line format, open canon calls), voice sheets for every speaking character, places written as levels, factions, magic, creatures, a quest list and quest card, a secrets ledger and the objects that carry the story.
 
 Its three reading depths mean: **Summary** is two or three sentences per quest; **Story** is the scene as played; **Full detail** adds the writer's notes for each beat (*The world shows*, *Barks*, *Sets up*). The coloured notes under a beat are **The player learns**, **What changes**, **Writers only** (the truth the player must not learn yet) and **New in this draft: your call** (something the Game Script decided or added that the Original did not settle).
@@ -112,7 +112,7 @@ A chapter that has a single sequence does not show a "Sequence 01" label, and a 
 - `src/utils/storyReaderPrefs.ts`: the personal Display settings.
 - `src/utils/storyJourneyEditions.ts`: the two journals, where each keeps its reading place, and the script-line format (`parseStoryScriptLine`). No browser code.
 - `src/components/StoryDialogueText.tsx`: turns story text into paragraphs and dialogue bubbles, including script lines.
-- `src/data/gameScript/`: the Game Script journal as written. `history.ts`, `actOne.ts` and `actsAhead.ts` are the books; `guideWriting.ts`, `guideCast.ts` and `guideWorld.ts` are the World Guide; `format.ts` is the small Markdown they are written in and the builders. `src/data/gameScriptStoryJourney.ts` is the journal the app ships. Covered by `tests/story-journey-game-script.test.ts`, which also checks that every paragraph that looks like dialogue is a script line the reader can draw.
+- `src/data/gameScript/`: the Game Script journal as written. `history.ts`, `actOne.ts`, `sideJobs.ts` and `actsAhead.ts` are the books; `guideWriting.ts`, `guideCast.ts` and `guideWorld.ts` are the World Guide; `format.ts` is the small Markdown they are written in and the builders. `src/data/gameScriptStoryJourney.ts` is the journal the app ships. Covered by `tests/story-journey-game-script.test.ts`, which also checks that every paragraph that looks like dialogue is a script line the reader can draw.
 - `src/storyJourney.css`: the styles (`sj-` classes). Colours come from the reader appearance; inside the Story Journey the app's theme colours are mapped onto them, so the reader looks the same in the app's light and dark themes.
 
 Rules to keep when changing the reader:

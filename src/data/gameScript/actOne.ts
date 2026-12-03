@@ -1,6 +1,6 @@
 import type { ScriptChapter } from "./format";
 
-// Act I as the player plays it: fifteen quests, each cut into beats. A beat's scene is what the player does, sees
+// Act I as the player plays it: fifteen main quests (the side jobs are in sideJobs.ts), each cut into beats. A beat's scene is what the player does, sees
 // and hears. Its notes say what the level shows without words, the barks to write, and what the beat sets up.
 
 export const actOneChapters: ScriptChapter[] = [

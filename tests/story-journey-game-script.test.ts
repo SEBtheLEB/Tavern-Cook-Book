@@ -65,7 +65,17 @@ test("the Game Script has all four books, in order", () => {
   const scopes = GAME_SCRIPT_CHAPTERS.map((chapter) => chapter.scope);
   assert.deepEqual(Array.from(new Set(scopes)), ["history", "act1", "act2", "act3"]);
   assert.equal(scopes.filter((scope) => scope === "history").length, 8);
-  assert.equal(scopes.filter((scope) => scope === "act1").length, 15);
+  // Act I: fifteen main quests, then eleven side jobs.
+  assert.equal(scopes.filter((scope) => scope === "act1").length, 26);
+  const actOne = GAME_SCRIPT_CHAPTERS.filter((chapter) => chapter.scope === "act1");
+  assert.deepEqual(actOne.map((chapter) => chapter.timelineStartLabel).slice(0, 2), ["Act I · Quest 1", "Act I · Quest 2"]);
+  assert.equal(actOne[14].timelineStartLabel, "Act I · Quest 15");
+  assert.equal(actOne[15].timelineStartLabel, "Act I · Side job 1");
+  assert.equal(actOne[25].timelineStartLabel, "Act I · Side job 11");
+  for (const sideJob of actOne.slice(15)) {
+    assert.ok(sideJob.id.startsWith("gs-side-"), sideJob.id);
+    assert.match(sideJob.subtitle || "", /^Side job · .+ · Opens after /, sideJob.id);
+  }
   assert.equal(GAME_SCRIPT_CHAPTERS.length, GAME_SCRIPT_SOURCE_CHAPTERS.length);
 });
 

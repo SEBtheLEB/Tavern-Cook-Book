@@ -437,9 +437,9 @@ That what she ate was a gift, and that what she cooks is one.
 
 ## Named
 
-- **Lady Kiko.** Elder. Takes your face in both paws. Hums a verse she has no words for.
-- **Momon.** Will tell you which army burned the old trees. Calls Gwen "Chef" to annoy her.
-- **Mona.** Left open: give her a voice when she gets a quest.
+- **Lady Kiko.** The village's leader and protector. Sets every table herself. Takes your face in both paws. Hums a verse she has no words for. She does not ask; she tells you to ask.
+- **Momon.** Farmer. Rooted in the land and the harvest, and in doing things the way his mother did. Will tell you which army burned the old trees. Calls Gwen "Chef" to annoy her.
+- **Mona.** Orchardist, young, reserved. Speaks rarely and exactly, and never about herself. Loves her family and watches the stream where it leaves the woods. Her lines are short and end early: "You." "I'd act surprised. I'd also act pleased."
 
 ## Barks
 
