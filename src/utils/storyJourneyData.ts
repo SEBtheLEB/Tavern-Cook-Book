@@ -424,6 +424,25 @@ export const normalizeStoryJourneyChapter = (
   return chapter;
 };
 
+/** Built-in pages that belong to the original journal only. The Game Script journal marks them as already handled. */
+export const ORIGINAL_JOURNAL_CONTENT_MIGRATION_IDS = [
+  ACADEMY_PLACE_MIGRATION_ID,
+  MASEEL_CULT_LEADER_NARRATIVE_MIGRATION_ID,
+  MASEEL_CULT_LEADER_PROFILE_LINK_MIGRATION_ID
+];
+
+/**
+ * The Game Script journal (the Story Journey's second journal). It is its own book: the Academy page and the
+ * Masil narrative that the original journal adds to itself are not copied into it.
+ */
+export const normalizeGameScriptStoryJourneyData = (value: Partial<StoryJourneyData> | undefined): StoryJourneyData =>
+  normalizeStoryJourneyData({
+    ...value,
+    title: value?.title || "Tales of the Tavern: Game Script",
+    description: value?.description || "The story written for the game: quests, scenes, what the world shows, and script lines.",
+    contentMigrations: Array.from(new Set([...(value?.contentMigrations || []), ...ORIGINAL_JOURNAL_CONTENT_MIGRATION_IDS]))
+  });
+
 export const normalizeStoryJourneyData = (value: Partial<StoryJourneyData> | undefined): StoryJourneyData => {
   const description = String(value?.description || "The complete story of Tales of the Tavern in chronological order.");
   const contentMigrations = cleanList(value?.contentMigrations);

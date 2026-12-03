@@ -95,7 +95,8 @@ export function applySelectedPublishChanges(
     }
 
     if (change.kind === "storyJourney") {
-      next.storyJourney = current.storyJourney;
+      if (change.id.startsWith("storyJourneyGameScript:")) next.storyJourneyGameScript = current.storyJourneyGameScript;
+      else next.storyJourney = current.storyJourney;
     }
   });
 
@@ -165,16 +166,31 @@ function diffBranding(current: LoreDatabase, published: LoreDatabase): PublishCh
 }
 
 function diffStoryJourney(current: LoreDatabase, published: LoreDatabase): PublishChange[] {
-  if (stableString(current.storyJourney) === stableString(published.storyJourney)) return [];
-  return [{
-    id: "storyJourney:reader:updated",
-    kind: "storyJourney",
-    action: published.storyJourney?.chapters?.length ? "updated" : "added",
-    title: "Story Reader narrative treatment",
-    moduleLabel: "Story Journey",
-    summary: `${current.storyJourney?.chapters?.length || 0} chronological chapters`,
-    defaultSelected: true
-  }];
+  const changes: PublishChange[] = [];
+  if (stableString(current.storyJourney) !== stableString(published.storyJourney)) {
+    changes.push({
+      id: "storyJourney:reader:updated",
+      kind: "storyJourney",
+      action: published.storyJourney?.chapters?.length ? "updated" : "added",
+      title: "Story Reader narrative treatment",
+      moduleLabel: "Story Journey",
+      summary: `${current.storyJourney?.chapters?.length || 0} chronological chapters`,
+      defaultSelected: true
+    });
+  }
+  // The Game Script journal is a second journal of the Story Journey, published on its own line.
+  if (stableString(current.storyJourneyGameScript) !== stableString(published.storyJourneyGameScript)) {
+    changes.push({
+      id: "storyJourneyGameScript:reader:updated",
+      kind: "storyJourney",
+      action: published.storyJourneyGameScript?.chapters?.length ? "updated" : "added",
+      title: "Story Journey: Game Script journal",
+      moduleLabel: "Story Journey",
+      summary: `${current.storyJourneyGameScript?.chapters?.length || 0} chapters`,
+      defaultSelected: true
+    });
+  }
+  return changes;
 }
 
 function diffById<T extends { id: string }>(

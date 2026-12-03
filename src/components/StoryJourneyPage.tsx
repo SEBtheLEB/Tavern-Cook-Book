@@ -123,6 +123,12 @@ import {
   saveStoryReaderPrefs,
   type StoryReaderPrefs
 } from "../utils/storyReaderPrefs";
+import {
+  STORY_JOURNEY_EDITIONS,
+  storyJourneyEditionDefinition,
+  storyJourneyStateKey,
+  type StoryJourneyEditionId
+} from "../utils/storyJourneyEditions";
 import { StoryLibraryHome, type StoryLibraryGuideTile } from "./storyJourney/StoryLibraryHome";
 import { StoryGuideCollectionPage, type StoryGuideCard } from "./storyJourney/StoryGuideCollectionPage";
 import { StoryBookRail, StoryGuideRail, type StoryRailGroup } from "./storyJourney/StoryReaderRail";
@@ -144,6 +150,9 @@ interface StoryJourneyPageProps {
   worldBuilding: WorldBuildingData;
   storyReferences: StoryReference[];
   storyJourney: StoryJourneyData;
+  /** Which journal this is. The page is mounted once per journal (the app gives it the journal as its key). */
+  edition?: StoryJourneyEditionId;
+  onEditionChange?: (edition: StoryJourneyEditionId) => void;
   readOnly?: boolean;
   canEditStory?: boolean;
   onOpenEntry: (entry: LoreEntry) => void;
@@ -1284,6 +1293,8 @@ export function StoryJourneyPage({
   worldBuilding,
   storyReferences,
   storyJourney,
+  edition = "original",
+  onEditionChange,
   readOnly = false,
   canEditStory = false,
   onOpenEntry,
@@ -1294,17 +1305,24 @@ export function StoryJourneyPage({
   onWorldBuildingChange,
   onStoryJourneyChange
 }: StoryJourneyPageProps) {
+  // The original journal keeps its built-in chapters topped up; the Game Script journal is exactly what was saved.
+  const isOriginalEdition = edition === "original";
   const initialStoryData = useMemo(() => {
-    const chapters = storyJourney.chapters.length
-      ? mergeStoryExpansionChapters(storyJourney.chapters)
-      : loadStoryChapters();
+    const chapters = !isOriginalEdition
+      ? storyJourney.chapters.map((chapter) => normalizeStoryChapter(chapter))
+      : storyJourney.chapters.length
+        ? mergeStoryExpansionChapters(storyJourney.chapters)
+        : loadStoryChapters();
+    const guideCollections = normalizeStoryJourneyGuideCollections(storyJourney.guideCollections);
     return {
       chapters,
-      guideCollections: normalizeStoryJourneyGuideCollections(storyJourney.guideCollections),
-      storedState: loadStoryJourneyState(chapters)
+      guideCollections,
+      storedState: loadStoryJourneyState(chapters, edition),
+      // Opening the Game Script journal changes nothing, so it is saved with the team data only once it is edited.
+      sharedHash: isOriginalEdition ? "" : JSON.stringify({ chapters, guideCollections })
     };
   }, []);
-  const lastSharedStoryHashRef = useRef("");
+  const lastSharedStoryHashRef = useRef(initialStoryData.sharedHash);
   const [chapters, setChapters] = useState<StoryChapter[]>(initialStoryData.chapters);
   const [guideCollections, setGuideCollections] = useState<StoryJourneyGuideCollectionRecord[]>(initialStoryData.guideCollections);
   const storedState = initialStoryData.storedState;
@@ -1464,8 +1482,8 @@ export function StoryJourneyPage({
   const readingProgress = readingChapters.length ? ((activeReaderIndex + 1) / readingChapters.length) * 100 : 0;
   const canonReviewItems = useMemo(() => buildCanonReviewItems(chapters, entries), [chapters, entries]);
   const librarySections = useMemo(
-    () => buildStoryLibrarySections(entries, bestiary, worldBuilding, guideCollections),
-    [bestiary, entries, guideCollections, worldBuilding]
+    () => buildStoryLibrarySections(entries, bestiary, worldBuilding, guideCollections, isOriginalEdition),
+    [bestiary, entries, guideCollections, isOriginalEdition, worldBuilding]
   );
   const selectedLibraryItem = useMemo(
     () => librarySections.flatMap((section) => section.items).find((item) => item.id === selectedLibraryItemId) || null,
@@ -1592,7 +1610,7 @@ export function StoryJourneyPage({
   }, [storyInspectorSubject?.id]);
 
   useEffect(() => {
-    saveStoryJourneyState({
+    saveStoryJourneyState(edition, {
       selectedChapterId,
       activeScope,
       pageByChapter,
@@ -1602,7 +1620,7 @@ export function StoryJourneyPage({
       book: activeBook,
       lastChapterId
     });
-  }, [activeBook, activeScope, completedChapterIds, lastChapterId, pageByChapter, selectedChapterId, storyView]);
+  }, [activeBook, activeScope, completedChapterIds, edition, lastChapterId, pageByChapter, selectedChapterId, storyView]);
 
   useEffect(() => {
     saveStoryReaderPrefs(readerPrefs);
@@ -1658,7 +1676,7 @@ export function StoryJourneyPage({
 
   useEffect(() => {
     if (!canEditStory) return;
-    saveStoryChapters(chapters);
+    if (isOriginalEdition) saveStoryChapters(chapters);
     const storyHash = JSON.stringify({ chapters, guideCollections });
     if (storyHash === lastSharedStoryHashRef.current && storyJourney.chapters.length) return;
     lastSharedStoryHashRef.current = storyHash;
@@ -1677,11 +1695,18 @@ export function StoryJourneyPage({
   useEffect(() => {
     if (!storyJourney.chapters.length) return;
     const incomingGuideCollections = normalizeStoryJourneyGuideCollections(storyJourney.guideCollections);
-    const incomingHash = JSON.stringify({ chapters: storyJourney.chapters, guideCollections: incomingGuideCollections });
+    // The Game Script journal is compared in the form this page holds it, so the copy that ships with the app
+    // is not mistaken for an incoming change and saved to the team data just because the journal was opened.
+    const incomingChapters = isOriginalEdition
+      ? storyJourney.chapters
+      : storyJourney.chapters.map((chapter) => normalizeStoryChapter(chapter));
+    const incomingHash = JSON.stringify({ chapters: incomingChapters, guideCollections: incomingGuideCollections });
     const currentHash = JSON.stringify({ chapters, guideCollections });
     if (incomingHash === currentHash || incomingHash === lastSharedStoryHashRef.current) return;
     lastSharedStoryHashRef.current = incomingHash;
-    setChapters(mergeStoryExpansionChapters(storyJourney.chapters));
+    setChapters(isOriginalEdition
+      ? mergeStoryExpansionChapters(storyJourney.chapters)
+      : incomingChapters);
     setGuideCollections(incomingGuideCollections);
   }, [storyJourney.updatedAt]);
 
@@ -3474,6 +3499,23 @@ export function StoryJourneyPage({
               <span>Library</span>
             </button>
 
+            {onEditionChange && (
+              <div className="sj-journal-switch" role="group" aria-label="Which journal to read">
+                {STORY_JOURNEY_EDITIONS.map((option) => (
+                  <button
+                    key={option.id}
+                    type="button"
+                    className={option.id === edition ? "active" : ""}
+                    aria-pressed={option.id === edition}
+                    onClick={() => option.id !== edition && onEditionChange(option.id)}
+                    title={`${option.label} journal. ${option.description}`}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
             <nav className="sj-crumbs" aria-label="Where you are">
               {storyScreen === "library" && <strong className="sj-crumb-current">Story Journey</strong>}
               {storyScreen === "book" && (
@@ -3974,6 +4016,8 @@ export function StoryJourneyPage({
 
           {storyScreen === "library" ? (
             <StoryLibraryHome
+              journalLabel={`${storyJourneyEditionDefinition(edition).label} journal`}
+              journalNote={storyJourneyEditionDefinition(edition).description}
               title={storyJourney.title || "The Story of Tales of the Tavern"}
               description={storyJourney.description || "The complete story of Tales of the Tavern in chronological order."}
               bookSummaries={bookSummaries}
@@ -7508,7 +7552,8 @@ function buildStoryLibrarySections(
   entries: LoreEntry[],
   bestiary: BestiaryCreature[],
   worldBuilding: WorldBuildingData,
-  guideCollections: StoryJourneyGuideCollectionRecord[]
+  guideCollections: StoryJourneyGuideCollectionRecord[],
+  includeBuiltInFaithTopics = true
 ): StoryLibrarySection[] {
   const items: StoryLibraryItem[] = [];
   const linkedNarratives = new Map(guideCollections.flatMap((collection) => collection.pages)
@@ -7605,7 +7650,8 @@ function buildStoryLibrarySections(
     });
   });
 
-  generalHistoryFaithTopics.forEach((topic) => {
+  // The faith notes come from the original journal's General History; the Game Script journal writes its own.
+  (includeBuiltInFaithTopics ? generalHistoryFaithTopics : []).forEach((topic) => {
     items.push({
       id: topic.id,
       title: topic.title,
@@ -8526,9 +8572,9 @@ function storyChapterTemplateForScope(scope: StoryJourneyScope, nextNumber: numb
   };
 }
 
-function loadStoryJourneyState(chapters: StoryChapter[]): StoryJourneyState {
+function loadStoryJourneyState(chapters: StoryChapter[], edition: StoryJourneyEditionId = "original"): StoryJourneyState {
   try {
-    const stored = localStorage.getItem(STORY_JOURNEY_STATE_KEY);
+    const stored = localStorage.getItem(storyJourneyStateKey(STORY_JOURNEY_STATE_KEY, edition));
     if (!stored) return createDefaultStoryJourneyState(chapters);
     const parsed = JSON.parse(stored) as Partial<StoryJourneyState>;
     const selectedChapterId = chapters.some((chapter) => chapter.id === parsed.selectedChapterId)
@@ -8552,9 +8598,9 @@ function loadStoryJourneyState(chapters: StoryChapter[]): StoryJourneyState {
   }
 }
 
-function saveStoryJourneyState(state: StoryJourneyState) {
+function saveStoryJourneyState(edition: StoryJourneyEditionId, state: StoryJourneyState) {
   try {
-    localStorage.setItem(STORY_JOURNEY_STATE_KEY, JSON.stringify(state));
+    localStorage.setItem(storyJourneyStateKey(STORY_JOURNEY_STATE_KEY, edition), JSON.stringify(state));
   } catch {
     // Story Journey progress is helpful, but the page still works without localStorage.
   }

@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import type { ImageFitSettings, LoreEntry, StoryJourneyDialogueSpriteSelection } from "../types";
 import { imageFitToStyle } from "../utils/imageFit";
 import { isRichText, plainTextToRichHtml, sanitizeRichHtml } from "../utils/richText";
+import { parseStoryScriptLine } from "../utils/storyJourneyEditions";
 import { DriveAwareImage } from "./DriveAwareImage";
 import { Icon } from "./Icon";
 import { RichLoreText } from "./RichText";
@@ -31,6 +32,10 @@ interface StoryTextBlock {
   dialogue: string;
   speaker: LoreEntry | null;
   speakerName: string;
+  /** The acting note of a script line, such as "not looking up". */
+  direction?: string;
+  /** A bulleted or numbered list. Lists are drawn as lists, never as a dialogue bubble. */
+  list?: boolean;
 }
 
 interface SpeakerCandidate {
@@ -65,6 +70,7 @@ export function StoryDialogueText({
             dialogue={block.dialogue}
             speaker={block.speaker}
             speakerName={block.speakerName}
+            direction={block.direction}
             bubbleImageUrl={bubbleImageUrl}
             bubbleImageFit={bubbleImageFit}
             spriteSelection={spriteOverrides[dialogueKey]}
@@ -84,6 +90,7 @@ function StoryDialogueBubble({
   dialogue,
   speaker,
   speakerName,
+  direction = "",
   bubbleImageUrl,
   bubbleImageFit,
   spriteSelection,
@@ -94,6 +101,7 @@ function StoryDialogueBubble({
   dialogue: string;
   speaker: LoreEntry | null;
   speakerName: string;
+  direction?: string;
   bubbleImageUrl: string;
   bubbleImageFit?: ImageFitSettings;
   spriteSelection?: StoryJourneyDialogueSpriteSelection;
@@ -110,7 +118,12 @@ function StoryDialogueBubble({
   const hasCustomBubble = !fullBox && Boolean(bubbleImageUrl);
 
   return (
-    <figure className={`story-dialogue-bubble ${right ? "speaker-right" : "speaker-left"} ${hasCustomBubble ? "has-custom-frame" : ""} ${fullBox ? "full-dialogue-box" : ""}`}>
+    <figure className={`story-dialogue-bubble ${right ? "speaker-right" : "speaker-left"} ${hasCustomBubble ? "has-custom-frame" : ""} ${fullBox ? "full-dialogue-box" : ""} ${direction ? "has-direction" : ""}`}>
+      {direction && (
+        <p className="story-dialogue-direction" data-story-narration-ignore>
+          <strong>{speakerName}</strong> <em>({direction})</em>
+        </p>
+      )}
       <div className="story-dialogue-frame">
         {fullBoxImage && (
           <div className="story-dialogue-full-box-art" aria-hidden="true">
@@ -180,6 +193,25 @@ function buildStoryTextBlocks(text: string, entries: LoreEntry[], relatedLore: s
   let previousSpeaker: SpeakerCandidate | null = null;
 
   return rawBlocks.map((block) => {
+    // A list is never one spoken line, even when every item is a quote (a list of barks, for example).
+    if (block.list) return { ...block, dialogue: "", speaker: null, speakerName: "" };
+    // A script line names its speaker, so nothing is guessed:  Tohm (not looking up): "You are late."
+    const scriptLine = parseStoryScriptLine(block.plain);
+    if (scriptLine) {
+      const named = candidates.find((candidate) => candidate.aliases.some((alias) => normalizeName(alias) === normalizeName(scriptLine.speakerName))) || null;
+      narrativeSpeaker = null;
+      if (named) {
+        previousSpeaker = named;
+        rememberParticipant(participants, named);
+      }
+      return {
+        ...block,
+        dialogue: scriptLine.dialogue,
+        speaker: named?.entry || null,
+        speakerName: scriptLine.speakerName,
+        direction: scriptLine.direction
+      };
+    }
     const dialogue = standaloneDialogue(block.plain);
     if (!dialogue) {
       const mentioned = firstMentionedSpeaker(block.plain, candidates)
@@ -223,13 +255,14 @@ function buildStoryTextBlocks(text: string, entries: LoreEntry[], relatedLore: s
 function storyHtmlBlocks(text: string) {
   const source = isRichText(text) ? sanitizeRichHtml(text) : plainTextToRichHtml(text);
   if (typeof DOMParser === "undefined") {
-    return source.split(/\n\s*\n/).filter(Boolean).map((plain) => ({ html: plainTextToRichHtml(plain), plain }));
+    return source.split(/\n\s*\n/).filter(Boolean).map((plain) => ({ html: plainTextToRichHtml(plain), plain, list: false }));
   }
   const document = new DOMParser().parseFromString(`<div>${source}</div>`, "text/html");
   const root = document.body.firstElementChild;
   return Array.from(root?.children || []).map((element) => ({
     html: element.outerHTML,
-    plain: (element.textContent || "").trim()
+    plain: (element.textContent || "").trim(),
+    list: element.tagName === "UL" || element.tagName === "OL"
   })).filter((block) => block.plain);
 }
 
@@ -270,6 +303,7 @@ function speakerAliases(entry: LoreEntry) {
   if (Array.isArray(storedAliases)) aliases.push(...storedAliases.map(String));
   if (typeof storedAliases === "string") aliases.push(...storedAliases.split(/[,/]/));
   if (/tohm kyatt/i.test(entry.title)) aliases.push("Tohm", "Tom", "Tomcat");
+  if (/^gwen/i.test(entry.title)) aliases.push("Gwen");
   if (/princess lillia/i.test(entry.title)) aliases.push("Lillia", "Princess");
   if (/cedric(?:k)? the grunt/i.test(entry.title)) aliases.push("Cedric", "Cedrick");
   return Array.from(new Set(aliases.map((alias) => alias.trim()).filter((alias) => alias.length >= 2)));

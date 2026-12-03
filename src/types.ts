@@ -1060,6 +1060,7 @@ export interface LoreBackup {
   roadmap?: RoadmapData;
   developmentBoard?: DevelopmentBoardData;
   storyJourney?: StoryJourneyData;
+  storyJourneyGameScript?: StoryJourneyData;
   combat?: CombatData;
 }
 
@@ -1259,6 +1260,11 @@ export interface LoreDatabase {
   roadmap: RoadmapData;
   developmentBoard?: DevelopmentBoardData;
   storyJourney?: StoryJourneyData;
+  /**
+   * The second journal of the Story Journey: the story written for the game. Absent until an editor changes it;
+   * until then every reader sees the copy that ships with the app (src/data/gameScript).
+   */
+  storyJourneyGameScript?: StoryJourneyData;
   combat?: CombatData;
   assignments: AssignmentRecord[];
   teamMembers: TeamMember[];

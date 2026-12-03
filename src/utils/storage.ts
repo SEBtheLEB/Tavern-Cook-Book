@@ -48,7 +48,7 @@ import {
   normalizeStoryReferences
 } from "./storyReferences";
 import { createStarterWorldBuilding, normalizeWorldBuilding, sanitizeWorldBuildingForPersistence } from "./worldBuilding";
-import { normalizeStoryJourneyData } from "./storyJourneyData";
+import { normalizeGameScriptStoryJourneyData, normalizeStoryJourneyData } from "./storyJourneyData";
 import { createStarterCombatData, normalizeCombatData } from "./combat";
 import {
   mergeActOneCanonBestiary,
@@ -347,6 +347,9 @@ export const migrateDatabase = (value: unknown): LoreDatabase => {
     roadmap,
     developmentBoard,
     storyJourney,
+    storyJourneyGameScript: incoming.storyJourneyGameScript?.chapters?.length
+      ? normalizeGameScriptStoryJourneyData(incoming.storyJourneyGameScript)
+      : undefined,
     combat,
     assignments,
     teamMembers,
@@ -385,6 +388,9 @@ export const migrateDatabase = (value: unknown): LoreDatabase => {
               : undefined,
             developmentBoard: (backup as LoreBackup).developmentBoard
               ? normalizeDevelopmentBoardData((backup as LoreBackup).developmentBoard)
+              : undefined,
+            storyJourneyGameScript: (backup as LoreBackup).storyJourneyGameScript
+              ? normalizeGameScriptStoryJourneyData((backup as LoreBackup).storyJourneyGameScript)
               : undefined,
             storyJourney: (backup as LoreBackup).storyJourney
               ? normalizeStoryJourneyData((backup as LoreBackup).storyJourney)
@@ -705,7 +711,8 @@ export const createBackup = (database: LoreDatabase, label: string): LoreDatabas
     artDirection: cloneDatabase(database).artDirection || createStarterArtDirectionBoard(),
     roadmap: cloneDatabase(database).roadmap || createStarterRoadmapData(),
     developmentBoard: cloneDatabase(database).developmentBoard,
-    storyJourney: cloneDatabase(database).storyJourney
+    storyJourney: cloneDatabase(database).storyJourney,
+    storyJourneyGameScript: cloneDatabase(database).storyJourneyGameScript
   };
 
   next.backups = [backup, ...(next.backups || [])].slice(0, 12);
@@ -731,6 +738,9 @@ export const sanitizeDatabaseForPersistence = (database: LoreDatabase): LoreData
   roadmap: sanitizeRoadmapForPersistence(database.roadmap),
   developmentBoard: sanitizeDevelopmentBoardForPersistence(database.developmentBoard),
   storyJourney: normalizeStoryJourneyData(database.storyJourney),
+  storyJourneyGameScript: database.storyJourneyGameScript
+    ? normalizeGameScriptStoryJourneyData(database.storyJourneyGameScript)
+    : undefined,
   combat: normalizeCombatData(database.combat || createStarterCombatData()),
   assignments: normalizeAssignments(database.assignments || []),
   teamMembers: normalizeTeamMembers(database.teamMembers || []),
@@ -782,6 +792,10 @@ export const sanitizeDatabaseForPersistence = (database: LoreDatabase): LoreData
 
     if (backup.storyJourney) {
       sanitizedBackup.storyJourney = normalizeStoryJourneyData(backup.storyJourney);
+    }
+
+    if (backup.storyJourneyGameScript) {
+      sanitizedBackup.storyJourneyGameScript = normalizeGameScriptStoryJourneyData(backup.storyJourneyGameScript);
     }
 
     if (backup.combat) {
