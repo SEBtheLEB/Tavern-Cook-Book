@@ -19,6 +19,36 @@ A chapter's book is the **Book** field you set when you create or edit the chapt
 
 **Threads.** A thread is a character, place or idea that several chapters share (taken from the chapters' Related Lore and Threads). Following one shows only those chapters, across every book.
 
+## Two journals
+
+The Story Journey holds two journals of the same story. The switch is at the top left of every Story Journey screen, beside **Library**.
+
+| Journal | What it is | Use it for |
+| --- | --- | --- |
+| **Original** | The story as first written, as prose. | Reading the story as a story. |
+| **Game Script** | The same story written for the game: quests cut into beats, what the player does, sees and hears, script lines, and what the world shows without words. | Writing quests, dialogue and levels. |
+
+Each journal has its own chapters, its own World Guide and its own reading place. Switching never changes the other journal, and the app remembers which one you had open.
+
+**The Game Script journal** has:
+
+- **Before the game**: the history, told the way people in the world tell it, with where the player finds each piece.
+- **Act I**: fifteen quests in play order. **Acts II and III**: one direction chapter each.
+- **World Guide**: a **Writers' Room** (house style, the script-line format, open canon calls), voice sheets for every speaking character, places written as levels, factions, magic, creatures, a quest list and quest card, a secrets ledger and the objects that carry the story.
+
+Its three reading depths mean: **Summary** is two or three sentences per quest; **Story** is the scene as played; **Full detail** adds the writer's notes for each beat (*The world shows*, *Barks*, *Sets up*). The coloured notes under a beat are **The player learns**, **What changes**, **Writers only** (the truth the player must not learn yet) and **New in this draft: your call** (something the Game Script decided or added that the Original did not settle).
+
+**Script lines.** In either journal, a paragraph written as a name, a colon and a quoted line is drawn as that speaker's dialogue bubble, with no guessing:
+
+```
+Tohm: "You are late."
+Tohm (not turning round): "You are late."
+```
+
+The words in brackets are an acting note and appear above the bubble. Any name works, including one-off speakers such as `Examiner`. One spoken line per paragraph. A bulleted or numbered list is always drawn as a list, so a list of barks stays a list.
+
+**Where the Game Script comes from.** The app ships with the Game Script (`src/data/gameScript/`). Everyone reads that copy until an editor changes the journal in the app. From the first edit, the edited journal is kept with the team's data and publishes like any other story change ("Story Journey: Game Script journal" in the publish list). After that, changing the files in `src/data/gameScript/` no longer changes what the team sees.
+
 ## Reading
 
 The Story Journey opens on the **library**:
@@ -64,8 +94,11 @@ A chapter that has a single sequence does not show a "Sequence 01" label, and a 
 
 | What | Where | Shared with the team |
 | --- | --- | --- |
-| Chapters, sequences, images, World Guide, team reader appearance | The Cook Book database (`storyJourney`) | Yes |
-| Read marks, the book and chapter you were in, reading depth | Browser, `tavernCookBookStoryJourneyState` | No |
+| Original journal: chapters, sequences, images, World Guide. Team reader appearance and speech bubble (used by both journals) | The Cook Book database (`storyJourney`) | Yes |
+| Game Script journal, once an editor has changed it | The Cook Book database (`storyJourneyGameScript`) | Yes |
+| Game Script journal, until then | The app itself (`src/data/gameScript/`) | Same for everyone |
+| Which journal you have open | Browser, `tavernCookBookStoryJourneyEdition` | No |
+| Read marks, the book and chapter you were in, reading depth | Browser, `tavernCookBookStoryJourneyState` (Original) and `tavernCookBookStoryJourneyState:gameScript` | No |
 | Display settings (theme, text size, width) | Browser, `tavernCookBookStoryReaderPrefs` | No |
 
 ## Code map
@@ -77,9 +110,13 @@ A chapter that has a single sequence does not show a "Sequence 01" label, and a 
 - `src/components/storyJourney/StorySearchOverlay.tsx`: search.
 - `src/utils/storyJourneyLibrary.ts`: books and shelves, reading time, progress, continue reading, threads, search, and moving chapters. No browser code; covered by `tests/story-journey-library.test.ts`.
 - `src/utils/storyReaderPrefs.ts`: the personal Display settings.
+- `src/utils/storyJourneyEditions.ts`: the two journals, where each keeps its reading place, and the script-line format (`parseStoryScriptLine`). No browser code.
+- `src/components/StoryDialogueText.tsx`: turns story text into paragraphs and dialogue bubbles, including script lines.
+- `src/data/gameScript/`: the Game Script journal as written. `history.ts`, `actOne.ts` and `actsAhead.ts` are the books; `guideWriting.ts`, `guideCast.ts` and `guideWorld.ts` are the World Guide; `format.ts` is the small Markdown they are written in and the builders. `src/data/gameScriptStoryJourney.ts` is the journal the app ships. Covered by `tests/story-journey-game-script.test.ts`, which also checks that every paragraph that looks like dialogue is a script line the reader can draw.
 - `src/storyJourney.css`: the styles (`sj-` classes). Colours come from the reader appearance; inside the Story Journey the app's theme colours are mapped onto them, so the reader looks the same in the app's light and dark themes.
 
 Rules to keep when changing the reader:
 
 - Narration walks the elements marked `data-story-narration-block` inside the reader, in page order, and skips anything inside `data-story-narration-ignore`. Put new interface text outside those blocks, or mark it ignored. To hide narrated text from view, clip it; `display: none` removes it from the narration.
 - Chapters are laid out up front (no `content-visibility: auto`), so jumps from the contents, search and Continue reading land exactly.
+- Opening the Game Script journal must not save it. `StoryJourneyPage` starts with the hash of what it was given and compares incoming copies in the same normalised form; only a real edit calls `onStoryJourneyChange`. The Original journal's built-in chapters and World Guide pages (`mergeStoryExpansionChapters`, the content migrations in `storyJourneyData.ts`) are never added to the Game Script journal.

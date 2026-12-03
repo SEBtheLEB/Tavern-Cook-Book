@@ -71,6 +71,12 @@ import { SettingsPage } from "./components/SettingsPage";
 import { Sidebar } from "./components/Sidebar";
 import { StoryPage } from "./components/StoryPage";
 import { StoryJourneyPage } from "./components/StoryJourneyPage";
+import { GAME_SCRIPT_STORY_JOURNEY } from "./data/gameScriptStoryJourney";
+import {
+  loadStoryJourneyEdition,
+  saveStoryJourneyEdition,
+  type StoryJourneyEditionId
+} from "./utils/storyJourneyEditions";
 import { StoryFocusMenu } from "./components/StoryFocusMenu";
 import { SpriteSheetAnimatorPage } from "./components/SpriteSheetAnimatorPage";
 import { SyncPublishModal } from "./components/SyncPublishModal";
@@ -2585,6 +2591,23 @@ export default function App() {
   const updateStoryJourney = useCallback((storyJourney: NonNullable<LoreDatabase["storyJourney"]>) => {
     setDatabase((current) => ({ ...current, storyJourney }));
   }, [setDatabase]);
+  // The Story Journey's second journal. It is saved with the team data from the first change an editor makes to it.
+  const updateStoryJourneyGameScript = useCallback((storyJourneyGameScript: NonNullable<LoreDatabase["storyJourneyGameScript"]>) => {
+    setDatabase((current) => ({ ...current, storyJourneyGameScript }));
+  }, [setDatabase]);
+  // Until an editor changes it, the Game Script journal is the copy that ships with the app, shown with the
+  // team's reader look and speech bubble.
+  const gameScriptStoryJourney = useMemo(() => database.storyJourneyGameScript || {
+    ...GAME_SCRIPT_STORY_JOURNEY,
+    readerAppearance: database.storyJourney?.readerAppearance,
+    dialogueBubbleImageUrl: database.storyJourney?.dialogueBubbleImageUrl,
+    dialogueBubbleImageFit: database.storyJourney?.dialogueBubbleImageFit
+  }, [database.storyJourney?.dialogueBubbleImageFit, database.storyJourney?.dialogueBubbleImageUrl, database.storyJourney?.readerAppearance, database.storyJourneyGameScript]);
+  const [storyJourneyEdition, setStoryJourneyEdition] = useState<StoryJourneyEditionId>(() => loadStoryJourneyEdition());
+  const changeStoryJourneyEdition = useCallback((edition: StoryJourneyEditionId) => {
+    saveStoryJourneyEdition(edition);
+    setStoryJourneyEdition(edition);
+  }, []);
   const updateCombat = useCallback((combat: NonNullable<LoreDatabase["combat"]>) => {
     if (readOnly) return;
     setDatabase((current) => ({ ...current, combat }));
@@ -3320,17 +3343,22 @@ export default function App() {
 
               {activeView === "storyJourney" && (
                 <StoryJourneyPage
+                  key={storyJourneyEdition}
+                  edition={storyJourneyEdition}
+                  onEditionChange={changeStoryJourneyEdition}
                   entries={visibleEntries}
                   dialogueEntries={database.entries}
                   bestiary={database.bestiary || []}
                   worldBuilding={database.worldBuilding}
                   storyReferences={visibleStoryReferences}
-                  storyJourney={database.storyJourney || {
-                    title: "The Story of Tales of the Tavern",
-                    description: "The complete story of Tales of the Tavern in chronological order.",
-                    chapters: [],
-                    updatedAt: ""
-                  }}
+                  storyJourney={storyJourneyEdition === "gameScript"
+                    ? gameScriptStoryJourney
+                    : database.storyJourney || {
+                        title: "The Story of Tales of the Tavern",
+                        description: "The complete story of Tales of the Tavern in chronological order.",
+                        chapters: [],
+                        updatedAt: ""
+                      }}
                   readOnly={readOnly}
                   canEditStory={canAdministerStory}
                   onOpenEntry={openEntry}
@@ -3339,7 +3367,7 @@ export default function App() {
                   onSaveEntry={(entry) => upsertEntry(entry, { openDetail: false })}
                   onSaveCreature={upsertCreature}
                   onWorldBuildingChange={updateWorldBuilding}
-                  onStoryJourneyChange={updateStoryJourney}
+                  onStoryJourneyChange={storyJourneyEdition === "gameScript" ? updateStoryJourneyGameScript : updateStoryJourney}
                 />
               )}
 
@@ -3719,6 +3747,11 @@ function mergeDraftOntoPublished(
     isSyncDateAfter(draft.storyJourney.updatedAt, published.storyJourney.updatedAt) ||
     !sameValue(draft.storyJourney, published.storyJourney)
   ) ? draft.storyJourney : published.storyJourney;
+  const storyJourneyGameScript = draft.storyJourneyGameScript && (
+    !published.storyJourneyGameScript ||
+    isSyncDateAfter(draft.storyJourneyGameScript.updatedAt, published.storyJourneyGameScript.updatedAt) ||
+    !sameValue(draft.storyJourneyGameScript, published.storyJourneyGameScript)
+  ) ? draft.storyJourneyGameScript : published.storyJourneyGameScript;
 
   return {
     database: migrateDatabase({
@@ -3727,7 +3760,8 @@ function mergeDraftOntoPublished(
       bestiary: bestiary.items,
       bestiaryCategoryVaults: bestiaryCategoryVaults.items,
       worldBuilding,
-      storyJourney
+      storyJourney,
+      storyJourneyGameScript
     }),
     privateCount
   };
@@ -3789,6 +3823,16 @@ function mergeIncomingTeamDatabase(
     if (!sameValue(local.storyJourney, next.storyJourney)) appliedCount += 1;
   }
 
+  // The Game Script journal follows the same rule as the original: the team's copy wins when this account has not
+  // changed it, or when the team's change is the newer one.
+  const teamGameScriptChanged = !sameValue(next.storyJourneyGameScript, previous.storyJourneyGameScript);
+  const localGameScriptChanged = !sameValue(local.storyJourneyGameScript, previous.storyJourneyGameScript);
+  let storyJourneyGameScript = local.storyJourneyGameScript;
+  if (teamGameScriptChanged && (!localGameScriptChanged || isSyncDateAfter(next.storyJourneyGameScript?.updatedAt, local.storyJourneyGameScript?.updatedAt))) {
+    storyJourneyGameScript = next.storyJourneyGameScript;
+    if (!sameValue(local.storyJourneyGameScript, next.storyJourneyGameScript)) appliedCount += 1;
+  }
+
   const brandingChangedByTeam = !sameValue(next.branding, previous.branding);
   const brandingChangedLocally = !sameValue(local.branding, previous.branding);
   const branding = brandingChangedByTeam && !brandingChangedLocally ? next.branding : local.branding;
@@ -3810,6 +3854,7 @@ function mergeIncomingTeamDatabase(
     bestiaryCategoryVaults: bestiaryCategoryVaults.items,
     worldBuilding,
     storyJourney,
+    storyJourneyGameScript,
     branding
   });
 

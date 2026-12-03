@@ -21,6 +21,9 @@ export interface StoryLibraryGuideTile {
 }
 
 interface StoryLibraryHomeProps {
+  /** Which journal is open, such as "Game Script journal". */
+  journalLabel?: string;
+  journalNote?: string;
   title: string;
   description: string;
   bookSummaries: StoryBookSummary[];
@@ -44,6 +47,8 @@ interface StoryLibraryHomeProps {
 
 /** The Story Journey front page: every book and World Guide collection, shelved by what it is. */
 export function StoryLibraryHome({
+  journalLabel = "",
+  journalNote = "",
   title,
   description,
   bookSummaries,
@@ -73,7 +78,9 @@ export function StoryLibraryHome({
   return (
     <div className="sj-library">
       <header className="sj-library-hero">
-        <p className="sj-eyebrow">Tales of the Tavern</p>
+        <p className="sj-eyebrow" title={journalNote || undefined}>
+          Tales of the Tavern{journalLabel ? ` · ${journalLabel}` : ""}
+        </p>
         <h1 className="font-display">{title}</h1>
         <p className="sj-library-lede">{description}</p>
         <button type="button" className="sj-search-launch" onClick={onOpenSearch}>
