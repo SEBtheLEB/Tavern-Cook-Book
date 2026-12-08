@@ -92,7 +92,7 @@ export function AssignmentHandoffPage({
   const waitingForTeamData = !requestedAssignments.length && (!ready || !assignments.length);
 
   return (
-    <main className="assignment-handoff-page">
+    <main className="assignment-handoff-page theme-dream">
       <header className="assignment-handoff-brand">
         <div className="assignment-handoff-logo">
           <img src={workshopLogo} alt="STL Productionz" />

@@ -164,7 +164,8 @@ test("info says who is asking and which projects this source takes", async () =>
     format: "stl.change-source/1",
     source: { id: "tavern-cook-book", name: "The Tavern Cook Book" },
     user: { email: EDITOR, name: "Edie Editor", role: "editor", accountId: "acct-77" },
-    projects: [PROJECT]
+    projects: [PROJECT],
+    features: ["assets", "art-requests"]
   });
 });
 

@@ -17,10 +17,12 @@ import {
   type ChangeRequest,
   type FileChange,
   type GameChange,
-  type JsonFieldsChange
+  type JsonFieldsChange,
+  type SpriteSheetChange
 } from "../utils/gameChanges";
 import { useGameChanges } from "./GameChangesProvider";
 import { Icon } from "./Icon";
+import { WorkshopArtSection } from "./WorkshopArtSection";
 
 interface GameChangesPageProps {
   entries: LoreEntry[];
@@ -82,8 +84,8 @@ export function GameChangesPage({ entries, onOpenEntry }: GameChangesPageProps) 
             </p>
             <h2 className="font-display text-4xl md:text-5xl">Game Changes</h2>
             <p className="mt-2 max-w-3xl leading-7" style={{ color: "var(--muted-ink)" }}>
-              Icons, names and descriptions sent from the Cook Book to the game. Nothing changes in the game until
-              the owner accepts it, here or in STL Workshop. Both places show the same state.
+              Icons, names, descriptions and sprite sheets sent from the Cook Book to the game. Nothing changes in the
+              game until the owner accepts it, here or in STL Workshop. Both places show the same state.
             </p>
           </div>
           {available && (
@@ -152,6 +154,8 @@ export function GameChangesPage({ entries, onOpenEntry }: GameChangesPageProps) 
               </button>
             )}
           </GameChangeSection>
+
+          {game.status === "ready" && <WorkshopArtSection />}
         </>
       )}
     </div>
@@ -342,7 +346,7 @@ function GameChangeCard({
         <dl>
           {request.changes.map((change, index) => (
             <div key={`${change.path}:${index}`}>
-              <dt>{change.kind === "file" ? "Game file" : "Game document"}</dt>
+              <dt>{change.kind === "json-fields" ? "Game document" : "Game file"}</dt>
               <dd>{change.path}</dd>
             </div>
           ))}
@@ -372,9 +376,45 @@ function stateIcon(request: ChangeRequest) {
 }
 
 function ChangePreview({ change, request, catalogue }: { change: GameChange; request: ChangeRequest; catalogue: Catalogue | null }) {
-  return change.kind === "file"
-    ? <FileChangePreview change={change} request={request} catalogue={catalogue} />
-    : <TextChangePreview change={change} request={request} />;
+  if (change.kind === "file") return <FileChangePreview change={change} request={request} catalogue={catalogue} />;
+  if (change.kind === "sprite-sheet") return <SheetChangePreview change={change} request={request} catalogue={catalogue} />;
+  return <TextChangePreview change={change} request={request} />;
+}
+
+// A sprite sheet for a clip: the sheet it replaces (when there was one) and the new one, with how it plays.
+function SheetChangePreview({ change, request, catalogue }: { change: SpriteSheetChange; request: ChangeRequest; catalogue: Catalogue | null }) {
+  const finished = changeSection(request.state) === "history";
+  const { sheet } = change;
+  // A sheet for a clip that already plays goes into a new file, so it has no earlier file to
+  // show; the published list says whether the clip is there today.
+  const clipListed = Boolean(catalogue?.animationSets.find((set) => set.id === sheet.set)?.clips.some((clip) => clip.id === sheet.clip));
+  const noBaseLabel = finished ? "New file" : clipListed ? "Current sheet is in another file" : "New clip";
+  return (
+    <div className="game-change-sheet">
+      <p>
+        <strong>{sheet.set} · {sheet.clip}</strong>
+        <span>
+          {sheet.frameCount} frame{sheet.frameCount === 1 ? "" : "s"} of {sheet.frameWidth} × {sheet.frameHeight} at {sheet.fps} fps
+          {sheet.loop ? ", looping" : ", plays once"}
+        </span>
+      </p>
+      <div className="game-change-images">
+        <figure>
+          <BlobImage sha256={change.baseSha256 || ""} emptyLabel={change.baseSha256 ? "Picture not sent" : noBaseLabel} />
+          <figcaption>{finished ? "Before" : "In the game now"}</figcaption>
+        </figure>
+        <Icon name="MoveRight" className="h-5 w-5" />
+        <figure>
+          {change.parts ? (
+            <span className="game-change-image"><em>Large sheet ({Math.round(change.bytes / 1048576)} MB)</em></span>
+          ) : (
+            <BlobImage sha256={change.sha256} emptyLabel="No picture" />
+          )}
+          <figcaption>{request.state === "applied" ? "In the game" : "Proposed"}</figcaption>
+        </figure>
+      </div>
+    </div>
+  );
 }
 
 function BlobImage({ sha256, emptyLabel }: { sha256: string; emptyLabel: string }) {

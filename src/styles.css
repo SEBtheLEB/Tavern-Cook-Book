@@ -33016,3 +33016,330 @@ body > .picker-dialog-bg {
   flex-wrap: wrap;
   gap: 8px;
 }
+
+/* Art request upload page (`?artRequest=`): ArtRequestPage.tsx. Built on the assignment hand-off page. */
+.art-request-page .art-request-brief {
+  white-space: pre-line;
+}
+
+.art-request-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  max-width: 1120px;
+  margin: 0 auto 0.85rem;
+  border: 1px solid rgba(216, 168, 93, 0.36);
+  border-radius: 8px;
+  padding: 0.65rem 0.85rem;
+  background: rgba(216, 168, 93, 0.08);
+  line-height: 1.5;
+}
+
+.art-request-notice button {
+  margin-left: auto;
+  color: var(--muted-ink);
+}
+
+.art-request-drop {
+  display: grid;
+  justify-items: center;
+  gap: 0.45rem;
+  max-width: 1120px;
+  margin: 0 auto 1rem;
+  border: 2px dashed rgba(216, 168, 93, 0.45);
+  border-radius: 10px;
+  padding: 1.3rem 1rem;
+  color: var(--muted-ink);
+  background: rgba(255, 255, 255, 0.025);
+  text-align: center;
+}
+
+.art-request-drop strong {
+  color: var(--app-ink);
+  font-family: var(--font-display);
+  font-size: 1.35rem;
+}
+
+.art-request-drop svg {
+  color: var(--gold);
+}
+
+.art-request-pick {
+  cursor: pointer;
+  padding: 0.5rem 0.9rem;
+  border-radius: 6px;
+}
+
+.art-request-drive {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+}
+
+.art-request-unplaced {
+  display: grid;
+  gap: 0.45rem;
+  max-width: 1120px;
+  margin: 0 auto 1rem;
+  border: 1px solid rgba(216, 168, 93, 0.3);
+  border-radius: 8px;
+  padding: 0.75rem 0.9rem;
+  background: rgba(8, 15, 29, 0.82);
+}
+
+.art-request-unplaced label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 16rem) auto;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.art-request-unplaced select {
+  border: 1px solid rgba(216, 168, 93, 0.3);
+  border-radius: 6px;
+  padding: 0.35rem 0.5rem;
+  color: var(--app-ink);
+  background: rgba(4, 10, 22, 0.9);
+}
+
+.art-request-slots {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr));
+  gap: 0.85rem;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding-bottom: 5rem;
+}
+
+.art-request-slot {
+  display: grid;
+  align-content: start;
+  gap: 0.55rem;
+  border: 1px solid var(--card-border);
+  border-radius: 8px;
+  padding: 0.85rem;
+  background: var(--card-bg);
+}
+
+.art-request-slot.is-draft {
+  border-color: rgba(255, 215, 126, 0.72);
+}
+
+.art-request-slot.is-sent {
+  opacity: 0.82;
+}
+
+.art-request-slot > header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.art-request-slot > header small {
+  color: var(--gold);
+  font-size: 0.64rem;
+  font-weight: 850;
+  text-transform: uppercase;
+}
+
+.art-request-slot > header h3 {
+  font-size: 1.2rem;
+}
+
+.art-request-slot-note {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.art-request-slot-want {
+  margin: 0;
+  color: var(--muted-ink);
+  font-size: 0.8rem;
+}
+
+.art-request-slot-pictures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.art-request-slot-pictures figure {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0;
+  max-width: 12rem;
+}
+
+.art-request-slot-pictures img,
+.art-request-slot-pictures figure > span {
+  display: grid;
+  place-items: center;
+  width: 96px;
+  height: 96px;
+  border: 1px solid rgba(216, 168, 93, 0.25);
+  border-radius: 6px;
+  background: repeating-conic-gradient(rgba(128, 128, 128, 0.14) 0 25%, transparent 0 50%) 0 0 / 16px 16px;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+
+.art-request-slot-pictures figcaption {
+  color: var(--muted-ink);
+  font-size: 0.7rem;
+  line-height: 1.35;
+}
+
+.art-request-slot-pictures a {
+  color: var(--gold);
+  text-decoration: underline;
+}
+
+.art-request-draft {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.8rem;
+  align-items: start;
+}
+
+.art-request-player {
+  max-width: 160px;
+  max-height: 160px;
+  border: 1px solid rgba(216, 168, 93, 0.35);
+  border-radius: 6px;
+  background: repeating-conic-gradient(rgba(128, 128, 128, 0.14) 0 25%, transparent 0 50%) 0 0 / 16px 16px;
+  image-rendering: pixelated;
+}
+
+.art-request-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+
+.art-request-grid label {
+  display: grid;
+  gap: 0.2rem;
+  font-size: 0.7rem;
+  color: var(--muted-ink);
+}
+
+.art-request-grid input[type="number"] {
+  width: 100%;
+}
+
+.art-request-file,
+.art-request-wide,
+.art-request-error,
+.art-request-progress,
+.art-request-grid .art-request-actions {
+  grid-column: 1 / -1;
+}
+
+.art-request-file {
+  overflow: hidden;
+  font-size: 0.75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.art-request-grid .art-request-check {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  align-self: end;
+}
+
+.art-request-error {
+  margin: 0;
+  color: var(--danger-ink);
+  font-size: 0.78rem;
+}
+
+.art-request-progress {
+  margin: 0;
+  color: var(--muted-ink);
+  font-size: 0.78rem;
+}
+
+.art-request-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.art-request-bar {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.6rem;
+  border-top: 1px solid rgba(216, 168, 93, 0.35);
+  padding: 0.7rem clamp(1rem, 3vw, 2.25rem);
+  background: rgba(4, 10, 22, 0.96);
+}
+
+.art-request-bar > span {
+  margin-right: auto;
+  color: var(--muted-ink);
+  font-size: 0.82rem;
+}
+
+.art-request-page button:disabled,
+.art-request-page .button-frame:has(input:disabled) {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@media (max-width: 640px) {
+  .art-request-draft {
+    grid-template-columns: 1fr;
+  }
+
+  .art-request-unplaced label {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Game Changes: a sprite-sheet change and the art requests list */
+.game-change-sheet {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.game-change-sheet > p {
+  display: grid;
+  gap: 0.15rem;
+  margin: 0;
+}
+
+.game-change-sheet > p span {
+  color: var(--muted-ink);
+  font-size: 0.8rem;
+}
+
+.game-art-requests {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.game-art-request {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.6rem;
+  border: 1px solid rgba(216, 168, 93, 0.25);
+  border-radius: 8px;
+  padding: 0.7rem 0.85rem;
+}
+
+.game-art-request p {
+  margin: 0.15rem 0 0;
+  color: var(--muted-ink);
+  font-size: 0.8rem;
+}

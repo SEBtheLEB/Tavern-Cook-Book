@@ -63,7 +63,31 @@ export interface JsonFieldsChange {
   base: Record<string, ChangeFieldValue | null>;
 }
 
-export type GameChange = FileChange | JsonFieldsChange;
+// How a sprite sheet is cut and played, and the clip of a character's animation set it plays in.
+export interface SheetGrid {
+  frameWidth: number;
+  frameHeight: number;
+  columns: number;
+  rows: number;
+  frameCount: number;
+  fps: number;
+  loop: boolean;
+}
+
+export interface SpriteSheetChange {
+  kind: "sprite-sheet";
+  target: string;
+  path: string;
+  sha256: string;
+  bytes: number;
+  mediaType: string;
+  baseSha256: string | null;
+  // A sheet over 3 MB travels in parts; Workshop joins them.
+  parts?: string[];
+  sheet: SheetGrid & { set: string; clip: string; name?: string };
+}
+
+export type GameChange = FileChange | JsonFieldsChange | SpriteSheetChange;
 
 export interface ChangeOrigin {
   kind: string;
@@ -122,7 +146,7 @@ export interface ChangeRequest {
 
 export interface CatalogueTarget {
   id: string;
-  kind: "file" | "json-fields";
+  kind: "file" | "json-fields" | "sprite-sheet";
   match: string;
   mediaType?: string;
   maxBytes?: number;
@@ -154,7 +178,16 @@ export interface Catalogue {
   publishedAt: string;
   publishedBy: ChangePerson;
   targets: CatalogueTarget[];
+  // Game items and other things a Cook Book entry can link to.
   entries: CatalogueEntry[];
+  // The characters' animation sets Workshop published for sprite sheets (kept apart: nothing links to them).
+  animationSets: CatalogueAnimationSet[];
+}
+
+export interface CatalogueAnimationSet {
+  id: string;
+  label: string;
+  clips: Array<{ id: string; name: string; kind: string }>;
 }
 
 export interface ChangeSourceInfo {
@@ -218,6 +251,22 @@ export function readGameChange(value: unknown): GameChange | null {
       bytes: asCount(source.bytes),
       mediaType: asText(source.mediaType),
       baseSha256: isHex64(source.baseSha256) ? source.baseSha256.toLowerCase() : null
+    };
+  }
+  if (source.kind === "sprite-sheet") {
+    const sheet = asRecord(source.sheet) || {};
+    const grid = readSheetGrid(sheet);
+    if (!grid) return null;
+    return {
+      kind: "sprite-sheet",
+      target: asText(source.target),
+      path,
+      sha256: asText(source.sha256).toLowerCase(),
+      bytes: asCount(source.bytes),
+      mediaType: asText(source.mediaType, "image/png"),
+      baseSha256: isHex64(source.baseSha256) ? source.baseSha256.toLowerCase() : null,
+      ...(Array.isArray(source.parts) ? { parts: source.parts.filter(isHex64).map((part) => part.toLowerCase()) } : {}),
+      sheet: { set: asText(sheet.set), clip: asText(sheet.clip), ...(asText(sheet.name) ? { name: asText(sheet.name) } : {}), ...grid }
     };
   }
   if (source.kind === "json-fields") {
@@ -294,6 +343,23 @@ export function readChangeRequest(value: unknown): ChangeRequest | null {
   };
 }
 
+/** A sheet's grid, or null when a number is missing. */
+export function readSheetGrid(value: unknown): SheetGrid | null {
+  const source = asRecord(value);
+  if (!source) return null;
+  const numbers = ["frameWidth", "frameHeight", "columns", "rows", "frameCount", "fps"] as const;
+  if (numbers.some((key) => typeof source[key] !== "number" || !Number.isFinite(source[key] as number))) return null;
+  return {
+    frameWidth: source.frameWidth as number,
+    frameHeight: source.frameHeight as number,
+    columns: source.columns as number,
+    rows: source.rows as number,
+    frameCount: source.frameCount as number,
+    fps: source.fps as number,
+    loop: source.loop !== false
+  };
+}
+
 export function readChangeRequests(value: unknown): ChangeRequest[] {
   return (Array.isArray(value) ? value : [])
     .map(readChangeRequest)
@@ -305,7 +371,7 @@ function readCatalogueTarget(value: unknown): CatalogueTarget | null {
   if (!source) return null;
   const id = asText(source.id);
   const match = asText(source.match);
-  if (!id || !match || (source.kind !== "file" && source.kind !== "json-fields")) return null;
+  if (!id || !match || (source.kind !== "file" && source.kind !== "json-fields" && source.kind !== "sprite-sheet")) return null;
   const image = asRecord(source.image);
   return {
     id,
@@ -370,8 +436,18 @@ export function readCatalogue(value: unknown): Catalogue | null {
       .map(readCatalogueTarget)
       .filter((target): target is CatalogueTarget => Boolean(target)),
     entries: (Array.isArray(source.entries) ? source.entries : [])
+      .filter((entry) => asRecord(entry)?.kind !== "animation-set")
       .map(readCatalogueEntry)
-      .filter((entry): entry is CatalogueEntry => Boolean(entry))
+      .filter((entry): entry is CatalogueEntry => Boolean(entry)),
+    animationSets: (Array.isArray(source.entries) ? source.entries : []).flatMap((value): CatalogueAnimationSet[] => {
+      const entry = asRecord(value);
+      if (!entry || entry.kind !== "animation-set" || !asText(entry.id)) return [];
+      const clips = (Array.isArray(entry.clips) ? entry.clips : []).flatMap((item) => {
+        const clip = asRecord(item);
+        return clip && asText(clip.id) ? [{ id: asText(clip.id), name: asText(clip.name) || asText(clip.id), kind: asText(clip.kind) }] : [];
+      });
+      return [{ id: asText(entry.id), label: asText(entry.label) || asText(entry.id), clips }];
+    })
   };
 }
 
@@ -463,6 +539,8 @@ export interface GameChangesClient {
     note?: string;
     force?: boolean;
   }): Promise<ChangeRequest>;
+  // Any other action of the contract (art requests, the library): the answer as sent, checked for ok.
+  call(method: "GET" | "POST", data: Record<string, unknown>): Promise<Record<string, unknown>>;
 }
 
 export function createGameChangesClient(options: GameChangesClientOptions = {}): GameChangesClient {
@@ -523,6 +601,7 @@ export function createGameChangesClient(options: GameChangesClientOptions = {}):
   return {
     project,
     isDisabled,
+    call: (method, data) => call(method, { project, ...data }),
     async info() {
       const payload = await call("GET", { action: "info" });
       const source = asRecord(payload.source) || {};
@@ -1146,7 +1225,7 @@ const clip = (value: string, maxLength: number) => (value.length > maxLength ? `
 export function buildChangeProposal(
   entry: Pick<LoreEntry, "id" | "title">,
   catalogueEntry: CatalogueEntry,
-  change: GameChange,
+  change: FileChange | JsonFieldsChange,
   sourceFields: string[] = []
 ): ChangeProposal {
   const entryName = entryGameName(entry) || catalogueEntry.label;

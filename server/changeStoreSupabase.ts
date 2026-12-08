@@ -2,24 +2,38 @@ import {
   ChangeStoreUnavailableError,
   type AccountLink,
   type ChangeCatalogue,
+  type ChangeDocumentCollection,
   type ChangeRequest,
   type ChangeState,
   type ChangeStore,
+  type RevisedDocument,
   type StoredBlob
 } from "./changeRequests.js";
 import { supabaseBackendHeaders } from "./supabaseCredentials.js";
-import { supabaseRestBaseUrl } from "./syncStore.js";
+import { supabaseRestBaseUrl, supabaseTable } from "./syncStore.js";
 
 export const CHANGE_REQUESTS_TABLE = "tavern_change_requests";
 export const CHANGE_BLOBS_TABLE = "tavern_change_blobs";
 export const CHANGE_CATALOGUES_TABLE = "tavern_change_catalogues";
 export const ACCOUNT_LINKS_TABLE = "tavern_account_links";
+/**
+ * Art requests and Workshop's library pictures are JSON documents in the Cook Book's existing
+ * sync table (scope `settings`, key `<collection>:<project>:<id>`), so they need no new table.
+ * The settings readers only ever read the key `team`.
+ */
+export const DOCUMENT_SCOPE = "settings";
+
+export function documentKey(collection: ChangeDocumentCollection, project: string, id: string) {
+  return `${collection}:${project}:${id}`;
+}
 
 export interface SupabaseChangeStoreOptions {
   /** `https://<project>.supabase.co/rest/v1`. Defaults to the backend's configured project. */
   restBaseUrl?: () => string;
   headers?: () => Record<string, string>;
   fetch?: typeof fetch;
+  /** The sync table that holds art requests and library pictures. Defaults to the backend's configured one. */
+  documentsTable?: () => string;
 }
 
 /**
@@ -40,6 +54,7 @@ export function createSupabaseChangeStore(options: SupabaseChangeStoreOptions = 
   const restBaseUrl = options.restBaseUrl || supabaseRestBaseUrl;
   const headers = options.headers || (() => supabaseBackendHeaders(true));
   const fetchImpl = options.fetch || ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
+  const documentsTable = options.documentsTable || supabaseTable;
 
   const call = async (
     table: string,
@@ -231,6 +246,52 @@ export function createSupabaseChangeStore(options: SupabaseChangeStoreOptions = 
         prefer: "return=representation"
       }));
       return removed.length > 0;
+    },
+
+    async listDocuments<T extends RevisedDocument>(project: string, collection: ChangeDocumentCollection, limit: number) {
+      return rows<{ payload?: T }>(await call(documentsTable(), {
+        scope: `eq.${DOCUMENT_SCOPE}`,
+        document_key: `like.${documentKey(collection, project, "*")}`,
+        select: "payload",
+        order: "updated_at.desc,document_key.desc",
+        limit: String(limit)
+      })).flatMap((row) => (row.payload && typeof row.payload === "object" ? [row.payload] : []));
+    },
+
+    async getDocument<T extends RevisedDocument>(project: string, collection: ChangeDocumentCollection, id: string) {
+      const found = rows<{ payload?: T }>(await call(documentsTable(), {
+        scope: `eq.${DOCUMENT_SCOPE}`,
+        document_key: `eq.${documentKey(collection, project, id)}`,
+        select: "payload",
+        limit: "1"
+      }));
+      return found[0]?.payload || null;
+    },
+
+    async putDocument(project: string, collection: ChangeDocumentCollection, document: RevisedDocument, expectedRevision: number | null) {
+      const key = documentKey(collection, project, document.id);
+      const row = { updated_at: document.updatedAt, updated_by: "workshop-changes", payload: document };
+      if (expectedRevision === null) {
+        // Insert, or nothing when the key is taken: an empty answer means someone else made it first.
+        const made = rows<{ document_key?: string }>(await call(documentsTable(), { on_conflict: "scope,document_key", select: "document_key" }, {
+          method: "POST",
+          prefer: "resolution=ignore-duplicates,return=representation",
+          body: [{ scope: DOCUMENT_SCOPE, document_key: key, ...row }]
+        }));
+        return made.length > 0;
+      }
+      // Conditional on the revision inside the stored document.
+      const updated = rows<{ document_key?: string }>(await call(documentsTable(), {
+        scope: `eq.${DOCUMENT_SCOPE}`,
+        document_key: `eq.${key}`,
+        "payload->>revision": `eq.${expectedRevision}`,
+        select: "document_key"
+      }, {
+        method: "PATCH",
+        prefer: "return=representation",
+        body: row
+      }));
+      return updated.length > 0;
     }
   };
 }
