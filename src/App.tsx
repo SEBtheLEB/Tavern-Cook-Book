@@ -43,6 +43,8 @@ import {
 } from "./utils/storyReferences";
 import { AssignmentProvider } from "./components/AssignmentSystem";
 import { AssignmentHandoffPage } from "./components/AssignmentHandoffPage";
+import { ArtRequestPage } from "./components/ArtRequestPage";
+import { artRequestIdFromLocation } from "./utils/artRequests";
 import { ArtDirectionPage } from "./components/ArtDirectionPage";
 import { ArtVaultDashboard } from "./components/ArtVaultDashboard";
 import type { ArtBinderInitialFilter, ArtBinderKind, ArtBinderSessionState } from "./components/ArtBinderPage";
@@ -3080,7 +3082,9 @@ export default function App() {
   const workspaceFocusMode = activeView === "storyJourney" || activeView === "combat";
   const focusContext = activeView === "combat" ? "combat" : "story";
   const sharedAssignmentIds = assignmentIdsFromLocation();
-  const assignmentShareMode = sharedAssignmentIds.length > 0;
+  // An art request's link (`?artRequest=`) opens its upload page the same way: no sidebar, just the page.
+  const sharedArtRequestId = artRequestIdFromLocation(window.location.search);
+  const assignmentShareMode = sharedAssignmentIds.length > 0 || Boolean(sharedArtRequestId);
 
   if (!currentUser && workshopOffline) {
     return (
@@ -3201,7 +3205,9 @@ export default function App() {
             onAssignmentsChange={setAssignments}
             onOpenQuestDashboard={freelancerMode ? undefined : openQuestDashboard}
           >
-          {assignmentShareMode ? (
+          {sharedArtRequestId ? (
+            <ArtRequestPage requestId={sharedArtRequestId} />
+          ) : assignmentShareMode ? (
             <AssignmentHandoffPage
               assignmentIds={sharedAssignmentIds}
               assignments={assignments}

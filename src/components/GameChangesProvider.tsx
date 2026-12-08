@@ -8,6 +8,7 @@ import {
   compareEntryWithGame,
   countWaitingChanges,
   createGameChangesClient,
+  type GameChangesClient,
   findCatalogueEntry,
   GAME_CHANGE_PART_LABELS,
   GameChangesError,
@@ -67,6 +68,8 @@ export interface GameChangesContextValue {
   ensureCatalogue: () => void;
   refresh: (options?: { catalogue?: boolean }) => Promise<void>;
   blobUrl: (sha256: string) => string;
+  // The calls themselves, for pages that use the rest of the contract (art requests, the library). Null when off.
+  client: GameChangesClient | null;
   sendEntryChanges: (entry: LoreEntry, parts: GameChangeParts, options?: { iconFile?: File | null }) => Promise<SendEntryResult>;
   decide: (request: ChangeRequest, decision: "accept" | "decline", options?: { note?: string; force?: boolean }) => Promise<boolean>;
   withdraw: (request: ChangeRequest) => Promise<boolean>;
@@ -92,6 +95,7 @@ const OFF_CONTEXT: GameChangesContextValue = {
   ensureCatalogue: noop,
   refresh: async () => {},
   blobUrl: () => "",
+  client: null,
   sendEntryChanges: async () => offResult,
   decide: async () => false,
   withdraw: async () => false,
@@ -404,7 +408,7 @@ export function GameChangesProvider({ enabled, currentUser, onOpenPage, children
       });
       result.sent.forEach((request) => request.changes.forEach((change) => {
         if (change.kind === "file") handled.add("icon");
-        else Object.keys(change.set).forEach((field) => {
+        else if (change.kind === "json-fields") Object.keys(change.set).forEach((field) => {
           if (field === "name" || field === "description") handled.add(field);
         });
       }));
@@ -549,6 +553,7 @@ export function GameChangesProvider({ enabled, currentUser, onOpenPage, children
       ensureCatalogue,
       refresh,
       blobUrl: client.blobUrl,
+      client,
       sendEntryChanges,
       decide,
       withdraw,

@@ -1,6 +1,6 @@
 # Game changes (`/api/changes`)
 
-The Tavern Cook Book is a *change source* for STL Workshop. A teammate proposes a change to the game from the Cook Book (a new item icon, a new item name or description). The request waits here until an admin accepts or declines it. STL Workshop's **Project Inbox** lists the same requests, and Workshop is the only thing that ever writes an accepted change into the game project. The Cook Book backend is the single store of requests and their states, so the Cook Book's own page and Workshop always show the same thing.
+The Tavern Cook Book is a *change source* for STL Workshop. A teammate proposes a change to the game from the Cook Book (a new item icon, a new item name or description, a sprite sheet for a clip of an animation set). The request waits here until an admin accepts or declines it. STL Workshop's **Project Inbox** lists the same requests, and Workshop is the only thing that ever writes an accepted change into the game project. The Cook Book backend is the single store of requests and their states, so the Cook Book's own page and Workshop always show the same thing.
 
 This is the source side of the change source contract, `stl.change-source/1`. The contract (project declaration, data shapes, Workshop's behaviour) belongs to the STL Engine repository, where the Project Inbox guide `docs/project-inbox.md` is its canonical copy once the Workshop side is built (it did not exist yet when this page was written). This page describes what this backend does.
 
@@ -55,6 +55,8 @@ Every `POST` must be `Content-Type: application/json` (anything else, a form or 
 | `POST {action:"applied", project, id, result, detail?, backup?, ifRevision}` | admin | `{ok, request}` |
 | `POST {action:"catalogue.put", project, catalogue}` | admin | `{ok, publishedAt}` |
 
+The library and art requests ([below](#sprite-sheets-art-requests-and-the-library)) add more calls; `info` lists them as `features: ["assets", "art-requests"]`.
+
 ### What `propose` checks
 
 - The project is known; 1 to 8 changes; no file or document twice in one request. The `changes` as JSON are at most 64 KB (`413` otherwise): files travel as blobs, so this only bounds text.
@@ -77,6 +79,56 @@ The server sets `id` (`cr_` + 27 URL-safe characters), `author` (`name` is the l
 - `origin` and `subject` are stored as `null` when not sent.
 - Accepted file types for `blob.put`: `image/png`, `image/jpeg`, `image/webp`, `image/gif`, `application/json`, `text/plain`, `application/octet-stream`. A file sent as `image/png` must be a PNG. Files are answered with `X-Content-Type-Options: nosniff` and a sandboxing `Content-Security-Policy`, so an uploaded file can never run as a page of the Cook Book.
 - `catalogue.put` sets `publishedAt` and `publishedBy` itself, keeps `targets` and `entries` as sent (after checking each target's `id`, `kind`, `match` and `fields`), and refuses a catalogue over 3 MB.
+
+## Sprite sheets, art requests and the library
+
+Added December 8, 2026. Three things, on top of the calls above:
+
+- **`sprite-sheet` changes.** A PNG for a clip of an animation set, written by Workshop into the game together with the
+  clip's record in the character document. `propose` checks the change against the catalogue's `sprite-sheet`
+  target (its `match` and `sets`), the grid (frame size 1 to 8192, columns and rows 1 to 512, frames 1 to
+  columns × rows, fps 0.1 to 120) and that the grid fits the picture. A sheet over 3 MB is sent as `parts`: 2 to 11
+  blobs of at most 3 MB each, uploaded as `application/octet-stream` (a part is not a PNG on its own) and joined by
+  Workshop, which checks the whole file's SHA-256. The total is at most 32 MB.
+- **Art requests** (`stl.art-request/1`). STL Workshop makes one (Tools ▸ Project Inbox ▸ Art requests): a title, a
+  brief, a due date and up to 200 slots, one per clip to draw, each with the stand-in it replaces. The answer carries
+  the link `<origin>/?artRequest=<id>`, the origin being `TAVERN_PUBLIC_URL` or the request's own host. That link opens
+  the upload page (`src/components/ArtRequestPage.tsx`): the artist signs in, drops all the sheets on the page (each
+  file goes to the clip its name matches, `gwen_idle.png`), checks the grid against a player that animates the frames,
+  uploads, and presses **Send to Workshop**. A Google Drive copy goes to `Art Vault / Sprite Sheets / <set>` when the
+  box is ticked. Sending makes ordinary `sprite-sheet` change requests, one or more per animation set (at most 8 clips
+  each), which wait in Game Changes and in Workshop's Inbox like any other.
+- **The library.** `assets` lists every sheet delivered for an art request (`art:<request>:<slot>`) and every sheet
+  sent on its own from **Game Changes ▸ Send a sprite sheet to Workshop** (`asset.put`). Workshop's Library tab imports
+  one onto a clip the owner chooses.
+
+| Call | Who | Answer |
+|---|---|---|
+| `GET ?action=assets&project=P` | member | `{ok, assets}`, newest first, at most 2000 |
+| `GET ?action=artrequest.list&project=P` | member | `{ok, requests}`, each with its `link` |
+| `GET ?action=artrequest.get&project=P&id=ID` | member | `{ok, request, catalogueTargets}` (the ids of the `sprite-sheet` targets the published catalogue lists) |
+| `POST {action:"artrequest.put", project, request, ifRevision?}` | editor, admin | `{ok, request, link}` |
+| `POST {action:"artrequest.deliver", project, id, slot, delivery, ifRevision?}` | may edit | `{ok, request}`. The sheet (and its parts) must be uploaded first; parts are joined and checked here. |
+| `POST {action:"artrequest.undeliver", project, id, slot, ifRevision?}` | the uploader, editor, admin | `{ok, request}`; not once it was sent |
+| `POST {action:"artrequest.submit", project, id, slots?}` | may edit | `{ok, request, changeRequests}`, the change requests made. `409` until the catalogue lists the sprite-sheet target. |
+| `POST {action:"artrequest.close", project, id, ifRevision?}` | whoever made it, editor, admin | `{ok, request}`. A closed request takes no more uploads. |
+| `POST {action:"asset.put", project, asset}` | may edit | `{ok, asset}` |
+| `POST {action:"asset.remove", project, id}` | the uploader, editor, admin | `{ok, asset}` |
+
+The artist needs to be on the Cook Book team (a freelancer is enough) to sign in on the link.
+
+**Storage.** Art requests and library entries are JSON documents in the store, not new tables: in Supabase they are
+rows of the team sync table (`tavern_sync_documents`) with scope `settings` and key `<collection>:<project>:<id>`
+(`art-requests` or `assets`), written conditionally on `payload->>revision`; the settings readers only read the key
+`team`, so they never see them. The local folder store keeps `<dir>/<project>/<collection>/<id>.json`.
+
+**The whole exchange, end to end.** `node --import tsx scripts/art-requests-e2e.ts` runs the real handler on a local
+HTTP server (folder store, two signed-in people: an admin and a freelancer) against the real STL Workshop inbox
+(`../STL Engine/project-system/change-inbox.cjs`) on a copy of Tales of the Tavern in
+`D:\Test Runs\Tales of the Tavern\Art-Requests-E2E`. It makes an art request from Workshop, uploads and delivers
+sheets as the artist (one of them over 3 MB, in parts), sends them, accepts them in Workshop, checks the files and the
+character document, imports a library sheet and undoes it. It writes `results.txt` there (December 8, 2026: 23 checks
+pass). The game itself is never written.
 
 ## Storage
 
@@ -124,5 +176,7 @@ Team roles still come from the team settings document. With no sync storage conf
 - `tests/change-requests.test.ts` (local folder store): the full lifecycle (propose, supersede, accept, applied; conflict, forced accept, applied; decline; withdraw by the author, an admin and someone else), stale and simultaneous revisions, two proposals for the same file at the same moment (a store whose list is held back until both are stored: exactly one stays pending), each role, path traversal, device names, the project file, look-alike characters and bad hashes, field names and the 16-field and 64 KB limits, the refusal while no catalogue is published, the hash check and size limit on uploads, the raw file answer with its cache header and the `304` rules, the catalogue and target matching including `*` against `**`, account links, the state table, the 503 answers and the store choice.
 - `tests/request-guard.test.ts`: the origin and content-type rule on its own, through `api/changes.ts` and the other functions, and through the local backend (`server/app.ts`) on a loopback socket.
 - `tests/change-store-supabase.test.ts`: the same handler on the Supabase store against an in-memory stand-in for PostgREST: the conditional update, losing a race, and the missing-table answer.
+- `tests/art-requests.test.ts`: sprite-sheet proposals (grid, sets, parts), making an art request and its link, delivery including parts and their check, sending (and the refusal until the catalogue lists the target), the library, closing, and the art documents on the Supabase store against the PostgREST stand-in.
+- `tests/art-requests-client.test.ts`: the page's helpers: matching file names to clips, guessing a grid, uploading in parts, reading a request, the link, and keeping animation sets apart from items in the catalogue.
 
 Not covered by a test: the Supabase store against a real Supabase project, and `api/changes.ts` running on Vercel itself (the tests call the function with stand-in request and response objects).

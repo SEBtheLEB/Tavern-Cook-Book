@@ -116,7 +116,7 @@ export const mainNavigation: ViewConfig[] = [
   {
     id: "gameChanges",
     label: "Game Changes",
-    description: "Icons, names and descriptions sent to the game, waiting for the owner's approval.",
+    description: "Icons, names, descriptions and sprite sheets sent to the game, waiting for the owner's approval.",
     tooltip:
       "See every change sent from the Cook Book to the game: what is waiting for approval, what was accepted, and the full history.",
     icon: "Gamepad2"

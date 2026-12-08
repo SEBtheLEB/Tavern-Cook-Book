@@ -3,15 +3,18 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import {
   isValidAccountId,
+  isValidDocumentId,
   isValidProjectId,
   isValidRequestId,
   isValidSha256,
   sortNewestFirst,
   type AccountLink,
   type ChangeCatalogue,
+  type ChangeDocumentCollection,
   type ChangeRequest,
   type ChangeState,
   type ChangeStore,
+  type RevisedDocument,
   type StoredBlob
 } from "./changeRequests.js";
 
@@ -21,6 +24,7 @@ import {
  *   <dir>/<project>/requests/<id>.json
  *   <dir>/<project>/blobs/<sha256>.bin  +  <sha256>.json  (media type, size)
  *   <dir>/<project>/catalogue.json
+ *   <dir>/<project>/art-requests/<id>.json  and  <dir>/<project>/assets/<id>.json
  *   <dir>/account-links/<account id>.json
  *
  * Every write goes to a temporary file first and is then renamed into place, so a reader
@@ -49,6 +53,10 @@ export function createFileChangeStore(directory: string): ChangeStore {
   const blobFile = (project: string, sha256: string, extension: "bin" | "json") => {
     if (!isValidSha256(sha256)) throw new Error("Invalid SHA-256.");
     return path.join(projectDir(project), "blobs", `${sha256}.${extension}`);
+  };
+  const documentFile = (project: string, collection: ChangeDocumentCollection, id: string) => {
+    if (!isValidDocumentId(collection, id)) throw new Error("Invalid document id.");
+    return path.join(projectDir(project), collection, `${id}.json`);
   };
   const linkFile = (accountId: string) => {
     if (!isValidAccountId(accountId)) throw new Error("Invalid account id.");
@@ -161,6 +169,40 @@ export function createFileChangeStore(directory: string): ChangeStore {
           if (isMissing(error)) return false;
           throw error;
         }
+      });
+    },
+
+    async listDocuments<T extends RevisedDocument>(project: string, collection: ChangeDocumentCollection, limit: number) {
+      const directoryPath = path.join(projectDir(project), collection);
+      let names: string[];
+      try {
+        names = await fs.readdir(directoryPath);
+      } catch (error) {
+        if (isMissing(error)) return [];
+        throw error;
+      }
+      const documents: T[] = [];
+      for (const name of names) {
+        if (!name.endsWith(".json")) continue;
+        const document = await readJson<T>(path.join(directoryPath, name));
+        if (document) documents.push(document);
+      }
+      return documents
+        .sort((left, right) => String(right.updatedAt).localeCompare(String(left.updatedAt)) || right.id.localeCompare(left.id))
+        .slice(0, limit);
+    },
+
+    async getDocument<T extends RevisedDocument>(project: string, collection: ChangeDocumentCollection, id: string) {
+      return readJson<T>(documentFile(project, collection, id));
+    },
+
+    putDocument(project, collection, document, expectedRevision) {
+      return serialised(async () => {
+        const file = documentFile(project, collection, document.id);
+        const current = await readJson<RevisedDocument>(file);
+        if (expectedRevision === null ? current !== null : !current || current.revision !== expectedRevision) return false;
+        await writeAtomic(file, JSON.stringify(document, null, 2));
+        return true;
       });
     }
   };

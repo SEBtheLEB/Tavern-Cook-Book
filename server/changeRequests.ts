@@ -35,6 +35,18 @@ export const MAX_CATALOGUE_BYTES = 3 * 1024 * 1024;
 export const DEFAULT_LIST_LIMIT = 200;
 export const MAX_LIST_LIMIT = 500;
 
+export const ART_REQUEST_FORMAT = "stl.art-request/1";
+export const WORKSHOP_ASSET_FORMAT = "stl.workshop-asset/1";
+/** The optional parts of the contract this source offers (`info().features`). */
+export const CHANGE_SOURCE_FEATURES = ["assets", "art-requests"];
+/** A sprite sheet may be up to 32 MB, sent in parts of at most one blob each (the same limits as Workshop). */
+export const MAX_SHEET_BYTES = 32 * 1024 * 1024;
+export const MAX_SHEET_PARTS = Math.ceil(MAX_SHEET_BYTES / MAX_BLOB_BYTES);
+export const MAX_ART_SLOTS = 200;
+export const MAX_PREVIEW_BYTES = 512 * 1024;
+export const MAX_ART_REQUESTS_LISTED = 500;
+export const MAX_ASSETS_LISTED = 2000;
+
 /** File types a proposed file may have. Nothing a browser would run when the file is opened. */
 export const ALLOWED_BLOB_MEDIA_TYPES = [
   "image/png",
@@ -80,7 +92,43 @@ export interface JsonFieldsChange {
   base: Record<string, FieldValue | null>;
 }
 
-export type ProposedChange = FileChange | JsonFieldsChange;
+/** How a sprite sheet is cut and played: the grid Workshop writes into the clip. */
+export interface SheetGrid {
+  frameWidth: number;
+  frameHeight: number;
+  columns: number;
+  rows: number;
+  frameCount: number;
+  fps: number;
+  loop: boolean;
+}
+
+/** A sheet and the clip it plays in: animation set `set`, clip `clip` (new or existing). */
+export interface SheetSpec extends SheetGrid {
+  set: string;
+  clip: string;
+  name?: string;
+}
+
+/**
+ * A sprite sheet for a clip of a character's animation set. Workshop writes the picture to
+ * `path` and sets the clip in the character document the target names. A sheet larger than
+ * one blob (3 MB) is sent in `parts`, each a blob of its own, joined in order by Workshop and
+ * checked against `sha256`.
+ */
+export interface SpriteSheetChange {
+  kind: "sprite-sheet";
+  target: string;
+  path: string;
+  sha256: string;
+  bytes: number;
+  mediaType: "image/png";
+  baseSha256: string | null;
+  parts?: string[];
+  sheet: SheetSpec;
+}
+
+export type ProposedChange = FileChange | JsonFieldsChange | SpriteSheetChange;
 
 export interface ChangeDecision {
   decision: "accept" | "decline";
@@ -127,13 +175,127 @@ export interface ChangeRequest {
 
 export interface ChangeTarget {
   id: string;
-  kind: "file" | "json-fields";
+  kind: "file" | "json-fields" | "sprite-sheet";
   match: string;
   mediaType?: string;
   maxBytes?: number;
   image?: { maxWidth?: number; maxHeight?: number };
   fields?: string[];
+  /** sprite-sheet: the character document the clips are set in, and the animation sets (ids or globs) it may change. */
+  document?: string;
+  sets?: string[];
   [extra: string]: unknown;
+}
+
+/** A file the store holds: one blob, or a sprite sheet in parts. */
+export interface StoredFile {
+  sha256: string;
+  bytes: number;
+  mediaType: string;
+  width: number;
+  height: number;
+  parts?: string[];
+}
+
+/** A small picture (a stand-in's first frame, a preview) kept as one blob. */
+export interface PictureRef {
+  sha256: string;
+  width: number;
+  height: number;
+  bytes?: number;
+}
+
+export interface DriveLink {
+  id: string;
+  url: string;
+}
+
+/** What an artist uploaded for one slot of an art request. */
+export interface ArtDelivery {
+  file: StoredFile;
+  sheet: SheetGrid;
+  preview: PictureRef | null;
+  note: string;
+  uploadedBy: ChangePerson;
+  uploadedAt: string;
+  drive: DriveLink | null;
+  /** The change request it was sent to Workshop in, once sent. */
+  changeRequestId: string | null;
+  sentAt: string | null;
+}
+
+/** One clip an art request asks for. Workshop fills everything but `delivery`. */
+export interface ArtSlot {
+  id: string;
+  set: string;
+  setLabel: string;
+  clip: string;
+  label: string;
+  note: string;
+  /** Where Workshop will write the picture, and what is there now (the change's baseline). */
+  path: string;
+  baseSha256: string | null;
+  exists: boolean;
+  kind: "sheet" | "rig" | "empty" | "new";
+  /** The grid the clip plays now (null fields: up to the artist). */
+  want: { [K in keyof SheetGrid]: SheetGrid[K] | null };
+  reference: PictureRef | null;
+  sheetReference: PictureRef | null;
+  delivery: ArtDelivery | null;
+}
+
+/**
+ * An art request (`stl.art-request/1`): a brief and the clips to draw, made in STL Workshop.
+ * Its link opens a page where an artist uploads a sheet per clip and sends them to Workshop
+ * as sprite-sheet change requests.
+ */
+export interface ArtRequest {
+  format: typeof ART_REQUEST_FORMAT;
+  id: string;
+  project: string;
+  revision: number;
+  state: "open" | "closed";
+  title: string;
+  brief: string;
+  dueDate: string | null;
+  target: string;
+  slots: ArtSlot[];
+  createdBy: ChangePerson;
+  createdAt: string;
+  updatedAt: string;
+  closedBy: ChangePerson | null;
+  closedAt: string | null;
+}
+
+/** A picture a teammate sent to Workshop's library without an art request (`stl.workshop-asset/1`). */
+export interface WorkshopAsset {
+  format: typeof WORKSHOP_ASSET_FORMAT;
+  id: string;
+  project: string;
+  revision: number;
+  kind: "sprite-sheet";
+  title: string;
+  note: string;
+  subject: { kind: string; id: string; name: string } | null;
+  file: StoredFile;
+  sheet: SheetGrid | null;
+  preview: PictureRef | null;
+  suggest: { set: string; clip: string } | null;
+  drive: DriveLink | null;
+  uploadedBy: ChangePerson;
+  uploadedAt: string;
+  updatedAt: string;
+  removed: boolean;
+}
+
+/** The kinds of document a store keeps besides change requests, each one JSON document per id. */
+export type ChangeDocumentCollection = "art-requests" | "assets";
+
+/** What every stored document carries, so a write can be made conditional on the revision read. */
+export interface RevisedDocument {
+  id: string;
+  revision: number;
+  updatedAt: string;
 }
 
 export interface ChangeCatalogue {
@@ -175,6 +337,14 @@ export interface ChangeStore {
   putAccountLink(link: AccountLink): Promise<void>;
   /** True when a link was removed, false when there was none. */
   deleteAccountLink(accountId: string): Promise<boolean>;
+  /** The documents of a collection, most recently changed first. */
+  listDocuments<T extends RevisedDocument>(project: string, collection: ChangeDocumentCollection, limit: number): Promise<T[]>;
+  getDocument<T extends RevisedDocument>(project: string, collection: ChangeDocumentCollection, id: string): Promise<T | null>;
+  /**
+   * Writes `document` only if the stored copy still has `expectedRevision`; with `null`, only if
+   * there is no stored copy yet. False = someone else got there first.
+   */
+  putDocument(project: string, collection: ChangeDocumentCollection, document: RevisedDocument, expectedRevision: number | null): Promise<boolean>;
 }
 
 /** Thrown by a store whose tables or folder do not exist yet. The API answers 503. */
@@ -219,6 +389,10 @@ export interface ChangesDeps {
   projects?: string[];
   now?: () => Date;
   newId?: () => string;
+  /** Ids for art requests and library pictures (tests). */
+  newDocumentId?: (prefix: "ar" | "as") => string;
+  /** Where the Cook Book's pages are, for an art request's link. Default: the request's own host. */
+  publicOrigin?: string;
 }
 
 interface Caller extends ChangeActor {
@@ -227,6 +401,12 @@ interface Caller extends ChangeActor {
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const REQUEST_ID_PATTERN = /^cr_[A-Za-z0-9_-]{20,64}$/;
+const ART_REQUEST_ID_PATTERN = /^ar_[A-Za-z0-9_-]{16,64}$/;
+const ASSET_ID_PATTERN = /^as_[A-Za-z0-9_-]{16,64}$/;
+const SLOT_ID_PATTERN = /^s[0-9]{1,4}$/;
+// An animation set or clip id, as Workshop's sprite sheets read them (project-system/sprite-sheets.cjs).
+const CLIP_ID_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}$/;
+const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 const ACCOUNT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 // What a catalogue target may list (Workshop publishes these).
@@ -266,10 +446,11 @@ export async function handleChangesRequest(request: ChangesHttpRequest, deps: Ch
           format: CHANGE_SOURCE_FORMAT,
           source: { id: CHANGE_SOURCE_ID, name: CHANGE_SOURCE_NAME },
           user: { email: caller.email, name: caller.name, role: caller.role, accountId: caller.accountId },
-          projects
+          projects,
+          features: CHANGE_SOURCE_FEATURES
         });
       }
-      if (!["list", "get", "blob", "catalogue"].includes(action)) {
+      if (!["list", "get", "blob", "catalogue", "assets", "artrequest.list", "artrequest.get"].includes(action)) {
         throw new ChangeRequestError(400, "Unknown game changes action.");
       }
       const project = knownProject(url.searchParams.get("project"), projects);
@@ -302,16 +483,40 @@ export async function handleChangesRequest(request: ChangesHttpRequest, deps: Ch
         if (!blob) throw new ChangeRequestError(404, "That file is not stored here.");
         return { status: 200, raw: blob.data, headers: { ...headers, "Content-Type": servedMediaType(blob.mediaType) } };
       }
+      if (action === "assets") return ok({ assets: await listAssets(store, project) });
+      if (action === "artrequest.list") {
+        const origin = publicOrigin(request.headers, deps.publicOrigin);
+        const requests = await store.listDocuments<ArtRequest>(project, "art-requests", MAX_ART_REQUESTS_LISTED);
+        return ok({ requests: sortArtRequests(requests).map((item) => withLink(item, origin)) });
+      }
+      if (action === "artrequest.get") {
+        const found = await store.getDocument<ArtRequest>(project, "art-requests", artRequestId(url.searchParams.get("id")));
+        if (!found) throw new ChangeRequestError(404, "That art request does not exist.");
+        return ok({ request: withLink(found, publicOrigin(request.headers, deps.publicOrigin)), catalogueTargets: await catalogueTargetIds(store, project) });
+      }
       return ok({ catalogue: await store.getCatalogue(project) });
     }
 
     const body = record(request.body);
     if (!body) throw new ChangeRequestError(400, "Send a JSON object.");
     const action = typeof body.action === "string" ? body.action : "";
-    if (!["blob.put", "blob.has", "propose", "withdraw", "decide", "applied", "catalogue.put"].includes(action)) {
+    if (![...CHANGE_ACTIONS, ...ART_ACTIONS].includes(action)) {
       throw new ChangeRequestError(400, "Unknown game changes action.");
     }
     const project = knownProject(body.project, projects);
+
+    if (ART_ACTIONS.includes(action)) {
+      const context: ArtContext = {
+        store: requireStore(deps.store),
+        project,
+        caller,
+        at: now(),
+        newId: deps.newId || newChangeRequestId,
+        newDocumentId: deps.newDocumentId || newDocumentId,
+        origin: publicOrigin(request.headers, deps.publicOrigin)
+      };
+      return ok(await handleArtAction(action, body, context));
+    }
 
     // Role first, so someone who may not do this learns that before anything else.
     if ((action === "blob.put" || action === "propose") && !roleCanEdit(caller.role)) {
@@ -446,7 +651,9 @@ async function proposeChange(
   input: unknown,
   caller: Caller,
   at: Date,
-  newId: () => string
+  newId: () => string,
+  /** Picture sizes of files this backend has already read and checked (art request deliveries). */
+  verified: Map<string, { width: number; height: number }> = new Map()
 ) {
   const draft = record(input);
   if (!draft) throw new ChangeRequestError(400, "The change request is missing.");
@@ -465,20 +672,31 @@ async function proposeChange(
   if (!catalogue) throw new ChangeRequestError(409, NO_CATALOGUE_ERROR);
 
   // Every proposed file must already be uploaded; its size and type come from the stored copy.
-  const blobs = new Map<string, StoredBlob>();
+  // A sheet in parts is checked part by part here (all stored, the picture size from the first);
+  // Workshop joins the parts and checks the whole file's SHA-256 before it writes anything.
+  const sizes = new Map<string, { width: number; height: number } | null>(verified);
   for (const change of changes) {
-    if (change.kind !== "file") continue;
-    const blob = blobs.get(change.sha256) || await store.getBlob(project, change.sha256);
+    if (change.kind === "json-fields" || sizes.has(change.sha256)) continue;
+    if (change.kind === "sprite-sheet" && change.parts) {
+      const present = new Set(await store.hasBlobs(project, change.parts));
+      if (change.parts.some((part) => !present.has(part))) {
+        throw new ChangeRequestError(400, `Upload every part of ${change.path} before proposing it.`);
+      }
+      const first = await store.getBlob(project, change.parts[0]);
+      sizes.set(change.sha256, first ? readPngSize(first.data) : null);
+      continue;
+    }
+    const blob = await store.getBlob(project, change.sha256);
     if (!blob) throw new ChangeRequestError(400, `Upload the file for ${change.path} before proposing it.`);
-    blobs.set(change.sha256, blob);
     if (change.bytes !== blob.data.length || change.mediaType !== blob.mediaType) {
       throw new ChangeRequestError(400, `The size or type given for ${change.path} does not match the uploaded file.`);
     }
+    sizes.set(change.sha256, readPngSize(blob.data));
   }
 
   for (const change of changes) {
-    const blob = change.kind === "file" ? blobs.get(change.sha256) : undefined;
-    const problem = targetProblem(change, catalogue.targets, blob ? readPngSize(blob.data) : null);
+    const size = change.kind === "json-fields" ? null : sizes.get(change.sha256) || null;
+    const problem = targetProblem(change, catalogue.targets, size);
     if (problem) throw new ChangeRequestError(400, problem);
   }
 
@@ -603,7 +821,89 @@ function validateChange(value: unknown): ProposedChange {
     return { kind: "json-fields", target, path, set, base };
   }
 
+  if (input.kind === "sprite-sheet") {
+    const bytes = input.bytes;
+    if (typeof bytes !== "number" || !Number.isInteger(bytes) || bytes < 1 || bytes > MAX_SHEET_BYTES) {
+      throw new ChangeRequestError(400, `The size given for ${path} is not valid.`);
+    }
+    const parts = readParts(input.parts, bytes, path);
+    if (input.mediaType !== "image/png") throw new ChangeRequestError(400, `${path} must be a PNG image.`);
+    const baseSha256 = input.baseSha256 === null || input.baseSha256 === undefined
+      ? null
+      : sha256Value(input.baseSha256, "baseSha256");
+    return {
+      kind: "sprite-sheet",
+      target,
+      path,
+      sha256: sha256Value(input.sha256, "sha256"),
+      bytes,
+      mediaType: "image/png",
+      baseSha256,
+      ...(parts ? { parts } : {}),
+      sheet: readSheetSpec(input.sheet, path)
+    };
+  }
+
   throw new ChangeRequestError(400, "A change has an unknown kind.");
+}
+
+/** The parts of a large sheet: 2 to MAX_SHEET_PARTS blobs. Required when the sheet is larger than one blob. */
+function readParts(value: unknown, bytes: number, label: string): string[] | null {
+  if (value === undefined || value === null) {
+    if (bytes > MAX_BLOB_BYTES) throw new ChangeRequestError(400, `${label} is larger than 3 MB and must be sent in parts.`);
+    return null;
+  }
+  if (!Array.isArray(value) || value.length < 2 || value.length > MAX_SHEET_PARTS) {
+    throw new ChangeRequestError(400, `${label} names its parts wrongly: send 2 to ${MAX_SHEET_PARTS} parts.`);
+  }
+  const parts = value.map((item) => sha256Value(item, "A part"));
+  if (parts.length * MAX_BLOB_BYTES < bytes) throw new ChangeRequestError(400, `The parts of ${label} cannot add up to its size.`);
+  return parts;
+}
+
+/** A sheet's grid, checked the way Workshop checks it (project-system/sprite-sheets.cjs sheetProblem). */
+export function sheetGridProblem(grid: Record<string, unknown>, image: { width: number; height: number } | null = null): string {
+  const whole = (value: unknown, low: number, high: number) => typeof value === "number" && Number.isInteger(value) && value >= low && value <= high;
+  if (!whole(grid.frameWidth, 1, 8192) || !whole(grid.frameHeight, 1, 8192)) return "the frame size must be whole pixels from 1 to 8192";
+  if (!whole(grid.columns, 1, 512) || !whole(grid.rows, 1, 512)) return "columns and rows must be whole numbers from 1 to 512";
+  const cells = (grid.columns as number) * (grid.rows as number);
+  if (!whole(grid.frameCount, 1, cells)) return `the frame count must be from 1 to ${cells} (columns × rows)`;
+  if (typeof grid.fps !== "number" || !Number.isFinite(grid.fps) || grid.fps < 0.1 || grid.fps > 120) return "the speed must be from 0.1 to 120 frames a second";
+  if (typeof grid.loop !== "boolean") return "loop must be yes or no";
+  if (image) {
+    const width = (grid.frameWidth as number) * (grid.columns as number), height = (grid.frameHeight as number) * (grid.rows as number);
+    if (width > image.width || height > image.height) {
+      return `a grid of ${grid.columns} × ${grid.rows} frames of ${grid.frameWidth} × ${grid.frameHeight} needs ${width} × ${height} pixels, and the picture is ${image.width} × ${image.height}`;
+    }
+  }
+  return "";
+}
+
+export function readSheetGrid(value: unknown, label: string): SheetGrid {
+  const input = record(value);
+  if (!input) throw new ChangeRequestError(400, `${label}: say how the sheet is cut (frame size, columns, rows, frames, speed).`);
+  const problem = sheetGridProblem(input);
+  if (problem) throw new ChangeRequestError(400, `${label}: ${problem}.`);
+  return {
+    frameWidth: input.frameWidth as number,
+    frameHeight: input.frameHeight as number,
+    columns: input.columns as number,
+    rows: input.rows as number,
+    frameCount: input.frameCount as number,
+    fps: input.fps as number,
+    loop: input.loop as boolean
+  };
+}
+
+function readSheetSpec(value: unknown, label: string): SheetSpec {
+  const input = record(value);
+  const grid = readSheetGrid(input, label);
+  const set = typeof input?.set === "string" ? input.set : "";
+  const clip = typeof input?.clip === "string" ? input.clip : "";
+  if (!CLIP_ID_PATTERN.test(set) || FORBIDDEN_FIELD_NAMES.has(set)) throw new ChangeRequestError(400, `${label}: the animation set id is not valid.`);
+  if (!CLIP_ID_PATTERN.test(clip) || FORBIDDEN_FIELD_NAMES.has(clip)) throw new ChangeRequestError(400, `${label}: the clip id is not valid.`);
+  const name = text(input?.name, 120, "The clip name");
+  return { set, clip, ...(name ? { name } : {}), ...grid };
 }
 
 function fieldValues(value: unknown, allowNull: boolean, label: string): Record<string, FieldValue | null> {
@@ -734,6 +1034,17 @@ export function targetProblem(
     const allowed = new Set(Array.isArray(target.fields) ? target.fields : []);
     const refused = Object.keys(change.set).find((name) => !allowed.has(name));
     return refused ? `${change.path}: the field "${refused}" may not be changed through target "${target.id}".` : "";
+  }
+
+  if (change.kind === "sprite-sheet") {
+    const sets = Array.isArray(target.sets) && target.sets.length ? target.sets : ["*"];
+    if (!sets.some((pattern) => matchesGlob(pattern, change.sheet.set))) {
+      return `${change.path}: the animation set "${change.sheet.set}" is not one target "${target.id}" may change.`;
+    }
+    if (pngSize) {
+      const problem = sheetGridProblem(change.sheet as unknown as Record<string, unknown>, pngSize);
+      if (problem) return `${change.path}: ${problem}.`;
+    }
   }
 
   if (target.mediaType && target.mediaType !== change.mediaType) {
@@ -933,8 +1244,18 @@ function validateTarget(value: unknown): ChangeTarget {
   if (typeof target.id !== "string" || !ID_PATTERN.test(target.id)) {
     throw new ChangeRequestError(400, "A catalogue target has no valid id.");
   }
-  if (target.kind !== "file" && target.kind !== "json-fields") {
+  if (target.kind !== "file" && target.kind !== "json-fields" && target.kind !== "sprite-sheet") {
     throw new ChangeRequestError(400, `Target "${target.id}" has an unknown kind.`);
+  }
+  if (target.kind === "sprite-sheet") {
+    const documentPath = typeof target.document === "string" ? target.document : "";
+    if (projectPathProblem(documentPath) || !documentPath.toLowerCase().endsWith(".json")) {
+      throw new ChangeRequestError(400, `Target "${target.id}" needs the path of its character document.`);
+    }
+    if (target.sets !== undefined && (!Array.isArray(target.sets) || target.sets.length > 200
+      || target.sets.some((pattern) => typeof pattern !== "string" || !/^[A-Za-z0-9_*][A-Za-z0-9_.*-]{0,79}$/.test(pattern)))) {
+      throw new ChangeRequestError(400, `Target "${target.id}" has an unreadable list of animation sets.`);
+    }
   }
   const matchProblem = projectPathProblem(typeof target.match === "string" ? target.match : "", { glob: true });
   if (matchProblem) throw new ChangeRequestError(400, `Target "${target.id}": ${matchProblem}`);
@@ -954,6 +1275,547 @@ function validateTarget(value: unknown): ChangeTarget {
     throw new ChangeRequestError(400, `Target "${target.id}" has an unreadable image limit.`);
   }
   return target as unknown as ChangeTarget;
+}
+
+// ---------------------------------------------------------------------------------------
+// Art requests and Workshop's library (the "art-requests" and "assets" features)
+//
+// Workshop makes an art request: a brief and the clips to draw, each with where its picture
+// will be written and the stand-in it replaces. Its link opens a Cook Book page where an artist
+// uploads a sheet per clip (`artrequest.deliver`) and sends them to Workshop
+// (`artrequest.submit`), which proposes ordinary sprite-sheet change requests: the owner still
+// accepts each one in Workshop, and Workshop alone writes the project. Every delivery, and every
+// picture sent with `asset.put`, is also listed in the library (`assets`) that Workshop can
+// import from by hand.
+// ---------------------------------------------------------------------------------------
+
+const CHANGE_ACTIONS = ["blob.put", "blob.has", "propose", "withdraw", "decide", "applied", "catalogue.put"];
+const ART_ACTIONS = ["artrequest.put", "artrequest.deliver", "artrequest.undeliver", "artrequest.submit", "artrequest.close", "asset.put", "asset.remove"];
+const SLOT_KINDS = ["sheet", "rig", "empty", "new"] as const;
+const WRITE_ATTEMPTS = 4;
+
+interface ArtContext {
+  store: ChangeStore;
+  project: string;
+  caller: Caller;
+  at: Date;
+  newId: () => string;
+  newDocumentId: (prefix: "ar" | "as") => string;
+  origin: string;
+}
+
+export function newDocumentId(prefix: "ar" | "as") {
+  return `${prefix}_${randomBytes(18).toString("base64url")}`;
+}
+
+function roleCanRequestArt(role: TeamRole) {
+  return role === "admin" || role === "editor";
+}
+
+async function handleArtAction(action: string, body: Record<string, unknown>, context: ArtContext): Promise<Record<string, unknown>> {
+  const { caller } = context;
+  if (action === "artrequest.put" && !roleCanRequestArt(caller.role)) {
+    throw new ChangeRequestError(403, "Only a Cook Book editor or admin can make art requests.");
+  }
+  if (!roleCanEdit(caller.role)) {
+    throw new ChangeRequestError(403, "Your Cook Book role is view only, so you cannot upload art for the game.");
+  }
+  if (action === "artrequest.put") return createArtRequest(body.request, context);
+  if (action === "asset.put") return { asset: await putAsset(body.asset, context) };
+  if (action === "asset.remove") return { asset: await removeAsset(body.id, context) };
+
+  const id = artRequestId(body.id);
+  const ifRevision = readIfRevision(body.ifRevision);
+  if (action === "artrequest.deliver") {
+    const slotId = slotIdValue(body.slot);
+    const delivery = await readDelivery(body, context);
+    const request = await updateArtRequest(context, id, ifRevision, (current) => {
+      if (current.state !== "open") throw new ChangeRequestError(409, "This art request is closed, so it takes no more uploads.", { request: withLink(current, context.origin) });
+      const slot = findSlot(current, slotId);
+      return { ...current, slots: current.slots.map((item) => (item.id === slot.id ? { ...item, delivery } : item)) };
+    });
+    return { request };
+  }
+  if (action === "artrequest.undeliver") {
+    const slotId = slotIdValue(body.slot);
+    const request = await updateArtRequest(context, id, ifRevision, (current) => {
+      const slot = findSlot(current, slotId);
+      if (!slot.delivery) return null;
+      if (slot.delivery.changeRequestId) throw new ChangeRequestError(409, "This picture was already sent to Workshop. Withdraw its change request instead.");
+      if (slot.delivery.uploadedBy.email !== caller.email && !roleCanRequestArt(caller.role)) {
+        throw new ChangeRequestError(403, "Only the person who uploaded this picture, or an editor, can remove it.");
+      }
+      return { ...current, slots: current.slots.map((item) => (item.id === slot.id ? { ...item, delivery: null } : item)) };
+    });
+    return { request };
+  }
+  if (action === "artrequest.close") {
+    const request = await updateArtRequest(context, id, ifRevision, (current) => {
+      if (current.state === "closed") return null;
+      if (current.createdBy.email !== caller.email && !roleCanRequestArt(caller.role)) {
+        throw new ChangeRequestError(403, "Only the person who made this art request, or an editor, can close it.");
+      }
+      return { ...current, state: "closed", closedBy: person(caller), closedAt: context.at.toISOString() };
+    });
+    return { request };
+  }
+  return submitArtRequest(id, body.slots, context);
+}
+
+async function createArtRequest(input: unknown, context: ArtContext) {
+  const draft = record(input);
+  if (!draft) throw new ChangeRequestError(400, "The art request is missing.");
+  const title = text(draft.title, MAX_TITLE_LENGTH, "The title");
+  if (!title) throw new ChangeRequestError(400, "Give the art request a title.");
+  const brief = text(draft.brief, 4000, "The brief");
+  const dueDate = draft.dueDate === undefined || draft.dueDate === null || draft.dueDate === "" ? null : text(draft.dueDate, 10, "The due date");
+  if (dueDate !== null && !DATE_PATTERN.test(dueDate)) throw new ChangeRequestError(400, "The due date must be written as YYYY-MM-DD.");
+  const target = typeof draft.target === "string" ? draft.target : "";
+  if (!ID_PATTERN.test(target)) throw new ChangeRequestError(400, "The art request names no valid sprite-sheet target.");
+  if (!Array.isArray(draft.slots) || draft.slots.length < 1 || draft.slots.length > MAX_ART_SLOTS) {
+    throw new ChangeRequestError(400, `An art request asks for 1 to ${MAX_ART_SLOTS} clips.`);
+  }
+  const ids = new Set<string>();
+  const clips = new Set<string>();
+  const slots = draft.slots.map((value) => {
+    const slot = readSlot(value);
+    if (ids.has(slot.id)) throw new ChangeRequestError(400, `The art request lists slot ${slot.id} twice.`);
+    const key = `${slot.set}/${slot.clip}`;
+    if (clips.has(key)) throw new ChangeRequestError(400, `The art request asks for ${key} twice.`);
+    ids.add(slot.id);
+    clips.add(key);
+    return slot;
+  });
+  // The stand-ins the slots show must be stored here already (Workshop uploads them first).
+  const pictures = [...new Set(slots.flatMap((slot) => [slot.reference?.sha256, slot.sheetReference?.sha256]).filter((value): value is string => Boolean(value)))];
+  const present = new Set(await context.store.hasBlobs(context.project, pictures));
+  const missing = pictures.find((sha256) => !present.has(sha256));
+  if (missing) throw new ChangeRequestError(400, "Upload the stand-in pictures before making the art request.");
+
+  const stamp = context.at.toISOString();
+  const request: ArtRequest = {
+    format: ART_REQUEST_FORMAT,
+    id: context.newDocumentId("ar"),
+    project: context.project,
+    revision: 1,
+    state: "open",
+    title,
+    brief,
+    dueDate,
+    target,
+    slots,
+    createdBy: person(context.caller),
+    createdAt: stamp,
+    updatedAt: stamp,
+    closedBy: null,
+    closedAt: null
+  };
+  if (Buffer.byteLength(JSON.stringify(request), "utf8") > MAX_CATALOGUE_BYTES) {
+    throw new ChangeRequestError(413, "The art request is larger than 3 MB. Ask for fewer clips or write shorter notes.");
+  }
+  if (!await context.store.putDocument(context.project, "art-requests", request, null)) {
+    throw new ChangeRequestError(409, "An art request with this id already exists. Try again.");
+  }
+  const linked = withLink(request, context.origin);
+  return { request: linked, link: linked.link };
+}
+
+function readSlot(value: unknown): ArtSlot {
+  const input = record(value);
+  if (!input) throw new ChangeRequestError(400, "A clip of the art request is not readable.");
+  const id = slotIdValue(input.id);
+  const set = typeof input.set === "string" ? input.set : "";
+  const clip = typeof input.clip === "string" ? input.clip : "";
+  if (!CLIP_ID_PATTERN.test(set) || !CLIP_ID_PATTERN.test(clip)) throw new ChangeRequestError(400, `Slot ${id} names no valid animation set and clip.`);
+  const path = typeof input.path === "string" ? input.path : "";
+  const pathProblem = projectPathProblem(path);
+  if (pathProblem) throw new ChangeRequestError(400, `Slot ${id}: ${pathProblem}`);
+  const kind = SLOT_KINDS.includes(input.kind as typeof SLOT_KINDS[number]) ? input.kind as ArtSlot["kind"] : "new";
+  const want = record(input.want) || {};
+  const number = (key: string, low: number, high: number, whole = true) => {
+    const entry = want[key];
+    if (entry === null || entry === undefined) return null;
+    if (typeof entry !== "number" || !Number.isFinite(entry) || entry < low || entry > high || (whole && !Number.isInteger(entry))) {
+      throw new ChangeRequestError(400, `Slot ${id}: the wanted ${key} is not valid.`);
+    }
+    return entry;
+  };
+  return {
+    id,
+    set,
+    setLabel: text(input.setLabel, 160, "The set name") || set,
+    clip,
+    label: text(input.label, 160, "The clip label") || `${set} / ${clip}`,
+    note: text(input.note, MAX_SUMMARY_LENGTH, "The note"),
+    path,
+    baseSha256: input.baseSha256 === null || input.baseSha256 === undefined ? null : sha256Value(input.baseSha256, "baseSha256"),
+    exists: input.exists === true,
+    kind,
+    want: {
+      frameWidth: number("frameWidth", 1, 8192),
+      frameHeight: number("frameHeight", 1, 8192),
+      columns: number("columns", 1, 512),
+      rows: number("rows", 1, 512),
+      frameCount: number("frameCount", 1, 512 * 512),
+      fps: number("fps", 0.1, 120, false),
+      loop: typeof want.loop === "boolean" ? want.loop : null
+    },
+    reference: readPicture(input.reference, `Slot ${id}'s stand-in`),
+    sheetReference: readPicture(input.sheetReference, `Slot ${id}'s current sheet`),
+    delivery: null
+  };
+}
+
+function readPicture(value: unknown, label: string): PictureRef | null {
+  if (value === undefined || value === null) return null;
+  const input = record(value);
+  if (!input) throw new ChangeRequestError(400, `${label} is not readable.`);
+  const size = (entry: unknown) => typeof entry === "number" && Number.isInteger(entry) && entry > 0 && entry <= 65535;
+  if (!size(input.width) || !size(input.height)) throw new ChangeRequestError(400, `${label} has no valid picture size.`);
+  const picture: PictureRef = { sha256: sha256Value(input.sha256, label), width: input.width as number, height: input.height as number };
+  if (input.bytes !== undefined) {
+    if (typeof input.bytes !== "number" || !Number.isInteger(input.bytes) || input.bytes < 1 || input.bytes > MAX_BLOB_BYTES) {
+      throw new ChangeRequestError(400, `${label} has no valid size.`);
+    }
+    picture.bytes = input.bytes;
+  }
+  return picture;
+}
+
+/** A delivery: the uploaded sheet (one blob or parts), how it is cut, an optional first-frame preview. */
+async function readDelivery(body: Record<string, unknown>, context: ArtContext): Promise<ArtDelivery> {
+  const file = await readStoredSheet(body.file, context);
+  const sheet = readSheetGrid(body.sheet, "The sheet");
+  const problem = sheetGridProblem(sheet as unknown as Record<string, unknown>, file);
+  if (problem) throw new ChangeRequestError(400, `The sheet does not fit the picture: ${problem}.`);
+  return {
+    file,
+    sheet,
+    preview: await readPreview(body.preview, context),
+    note: text(body.note, MAX_SUMMARY_LENGTH, "The note"),
+    uploadedBy: person(context.caller),
+    uploadedAt: context.at.toISOString(),
+    drive: readDrive(body.drive),
+    changeRequestId: null,
+    sentAt: null
+  };
+}
+
+/**
+ * A PNG sheet the store holds. A sheet in parts is read part by part, joined and checked against
+ * its SHA-256 here, so a wrong part is caught while the artist is still on the page.
+ */
+async function readStoredSheet(value: unknown, context: ArtContext): Promise<StoredFile> {
+  const input = record(value);
+  if (!input) throw new ChangeRequestError(400, "Say which uploaded file this is.");
+  const sha256 = sha256Value(input.sha256, "The file's sha256");
+  const bytes = input.bytes;
+  if (typeof bytes !== "number" || !Number.isInteger(bytes) || bytes < 1 || bytes > MAX_SHEET_BYTES) {
+    throw new ChangeRequestError(400, "The sheet's size is not valid (at most 32 MB).");
+  }
+  const parts = readParts(input.parts, bytes, "The sheet");
+  let first: Buffer;
+  if (parts) {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    for (const part of parts) {
+      const blob = await context.store.getBlob(context.project, part);
+      if (!blob) throw new ChangeRequestError(400, "Upload every part of the sheet first.");
+      total += blob.data.length;
+      if (total > bytes) throw new ChangeRequestError(400, "The parts of the sheet add up to more than its size.");
+      chunks.push(blob.data);
+    }
+    const joined = Buffer.concat(chunks);
+    if (joined.length !== bytes || sha256Hex(joined) !== sha256) {
+      throw new ChangeRequestError(400, "The parts of the sheet do not join into the file. Upload it again.");
+    }
+    first = chunks[0];
+  } else {
+    const blob = await context.store.getBlob(context.project, sha256);
+    if (!blob) throw new ChangeRequestError(400, "Upload the sheet first.");
+    if (blob.data.length !== bytes) throw new ChangeRequestError(400, "The size given for the sheet does not match the uploaded file.");
+    first = blob.data;
+  }
+  const size = readPngSize(first);
+  if (!size) throw new ChangeRequestError(400, "Sprite sheets must be PNG images.");
+  return { sha256, bytes, mediaType: "image/png", width: size.width, height: size.height, ...(parts ? { parts } : {}) };
+}
+
+async function readPreview(value: unknown, context: ArtContext): Promise<PictureRef | null> {
+  if (value === undefined || value === null) return null;
+  const input = record(value);
+  const sha256 = sha256Value(input?.sha256, "The preview's sha256");
+  const blob = await context.store.getBlob(context.project, sha256);
+  if (!blob) throw new ChangeRequestError(400, "Upload the preview picture first.");
+  const size = readPngSize(blob.data);
+  if (!size || blob.data.length > MAX_PREVIEW_BYTES) throw new ChangeRequestError(400, "The preview must be a PNG of at most 512 KB.");
+  return { sha256, width: size.width, height: size.height, bytes: blob.data.length };
+}
+
+function readDrive(value: unknown): DriveLink | null {
+  const input = record(value);
+  if (!input) return null;
+  const id = typeof input.id === "string" && /^[A-Za-z0-9_-]{10,200}$/.test(input.id) ? input.id : "";
+  const url = typeof input.url === "string" && /^https:\/\/(drive|docs)\.google\.com\//.test(input.url) && input.url.length <= 400 ? input.url : "";
+  return id ? { id, url } : null;
+}
+
+/** Sends the delivered, unsent clips to Workshop as sprite-sheet change requests, one per animation set (8 clips at most each). */
+async function submitArtRequest(id: string, wanted: unknown, context: ArtContext) {
+  const { store, project } = context;
+  const current = await store.getDocument<ArtRequest>(project, "art-requests", id);
+  if (!current) throw new ChangeRequestError(404, "That art request does not exist.");
+  if (current.state !== "open") throw new ChangeRequestError(409, "This art request is closed.");
+  let only: Set<string> | null = null;
+  if (wanted !== undefined && wanted !== null) {
+    if (!Array.isArray(wanted) || wanted.length > MAX_ART_SLOTS) throw new ChangeRequestError(400, "Send a list of slots.");
+    only = new Set(wanted.map(slotIdValue));
+  }
+  const ready = current.slots.filter((slot) => slot.delivery && !slot.delivery.changeRequestId && (!only || only.has(slot.id)));
+  if (!ready.length) throw new ChangeRequestError(400, "Upload a picture for a clip first: there is nothing new to send.");
+
+  const catalogue = await store.getCatalogue(project);
+  if (!catalogue) throw new ChangeRequestError(409, NO_CATALOGUE_ERROR);
+  const target = catalogue.targets.find((item) => item.id === current.target);
+  if (!target || target.kind !== "sprite-sheet") {
+    throw new ChangeRequestError(409, "STL Workshop has not published this project's sprite sheets yet. In Workshop, open Tools > Project Inbox and publish the game's list again.");
+  }
+
+  const groups = new Map<string, ArtSlot[]>();
+  for (const slot of ready) groups.set(slot.set, [...(groups.get(slot.set) || []), slot]);
+  const sent = new Map<string, string>();
+  const requests: ChangeRequest[] = [];
+  for (const slots of groups.values()) {
+    for (let start = 0; start < slots.length; start += MAX_CHANGES_PER_REQUEST) {
+      const chunk = slots.slice(start, start + MAX_CHANGES_PER_REQUEST);
+      const verified = new Map(chunk.map((slot) => [slot.delivery!.file.sha256, { width: slot.delivery!.file.width, height: slot.delivery!.file.height }]));
+      const names = chunk.map((slot) => slot.clip).join(", ");
+      const { request } = await proposeChange(store, project, {
+        title: `${current.title}: ${chunk[0].setLabel} (${names})`.slice(0, MAX_TITLE_LENGTH),
+        summary: [current.brief, ...chunk.map((slot) => (slot.delivery!.note ? `${slot.clip}: ${slot.delivery!.note}` : ""))].filter(Boolean).join("\n").slice(0, MAX_SUMMARY_LENGTH),
+        origin: { kind: "art-request", id: current.id, label: current.title.slice(0, 200), field: chunk.map((slot) => slot.id).join(",").slice(0, 80) },
+        subject: { kind: "animation-set", id: chunk[0].set },
+        changes: chunk.map((slot) => {
+          const delivery = slot.delivery!;
+          return {
+            kind: "sprite-sheet",
+            target: current.target,
+            path: slot.path,
+            sha256: delivery.file.sha256,
+            bytes: delivery.file.bytes,
+            mediaType: "image/png",
+            baseSha256: slot.baseSha256,
+            ...(delivery.file.parts ? { parts: delivery.file.parts } : {}),
+            sheet: { set: slot.set, clip: slot.clip, ...delivery.sheet }
+          };
+        })
+      }, context.caller, context.at, context.newId, verified);
+      requests.push(request);
+      chunk.forEach((slot) => sent.set(slot.id, request.id));
+    }
+  }
+
+  const stamp = context.at.toISOString();
+  const request = await updateArtRequest(context, id, null, (latest) => ({
+    ...latest,
+    slots: latest.slots.map((slot) => {
+      const changeRequestId = sent.get(slot.id);
+      // Only the delivery that was sent: a newer upload made meanwhile stays unsent.
+      if (!changeRequestId || !slot.delivery || slot.delivery.file.sha256 !== ready.find((item) => item.id === slot.id)?.delivery?.file.sha256) return slot;
+      return { ...slot, delivery: { ...slot.delivery, changeRequestId, sentAt: stamp } };
+    })
+  }));
+  return { request, changeRequests: requests };
+}
+
+async function putAsset(input: unknown, context: ArtContext): Promise<WorkshopAsset> {
+  const draft = record(input);
+  if (!draft) throw new ChangeRequestError(400, "The picture is missing.");
+  const title = text(draft.title, MAX_TITLE_LENGTH, "The title");
+  if (!title) throw new ChangeRequestError(400, "Give the picture a title.");
+  const file = await readStoredSheet(draft.file, context);
+  let sheet: SheetGrid | null = null;
+  if (draft.sheet !== undefined && draft.sheet !== null) {
+    sheet = readSheetGrid(draft.sheet, "The sheet");
+    const problem = sheetGridProblem(sheet as unknown as Record<string, unknown>, file);
+    if (problem) throw new ChangeRequestError(400, `The sheet does not fit the picture: ${problem}.`);
+  }
+  const subjectInput = record(draft.subject);
+  const subject = subjectInput
+    ? { kind: text(subjectInput.kind, 80, "The subject kind"), id: text(subjectInput.id, 200, "The subject id"), name: text(subjectInput.name, 200, "The subject name") }
+    : null;
+  const suggestInput = record(draft.suggest);
+  let suggest: WorkshopAsset["suggest"] = null;
+  if (suggestInput) {
+    const set = typeof suggestInput.set === "string" ? suggestInput.set : "";
+    const clip = typeof suggestInput.clip === "string" ? suggestInput.clip : "";
+    if (!CLIP_ID_PATTERN.test(set) || (clip && !CLIP_ID_PATTERN.test(clip))) throw new ChangeRequestError(400, "The suggested animation set or clip id is not valid.");
+    suggest = { set, clip };
+  }
+  const stamp = context.at.toISOString();
+  const asset: WorkshopAsset = {
+    format: WORKSHOP_ASSET_FORMAT,
+    id: context.newDocumentId("as"),
+    project: context.project,
+    revision: 1,
+    kind: "sprite-sheet",
+    title,
+    note: text(draft.note, MAX_SUMMARY_LENGTH, "The note"),
+    subject: subject && subject.kind && subject.id ? subject : null,
+    file,
+    sheet,
+    preview: await readPreview(draft.preview, context),
+    suggest,
+    drive: readDrive(draft.drive),
+    uploadedBy: person(context.caller),
+    uploadedAt: stamp,
+    updatedAt: stamp,
+    removed: false
+  };
+  if (!await context.store.putDocument(context.project, "assets", asset, null)) {
+    throw new ChangeRequestError(409, "A picture with this id already exists. Try again.");
+  }
+  return asset;
+}
+
+async function removeAsset(value: unknown, context: ArtContext): Promise<WorkshopAsset> {
+  const id = typeof value === "string" ? value.trim() : "";
+  if (!ASSET_ID_PATTERN.test(id)) throw new ChangeRequestError(400, "The picture id is not valid.");
+  for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt += 1) {
+    const current = await context.store.getDocument<WorkshopAsset>(context.project, "assets", id);
+    if (!current) throw new ChangeRequestError(404, "That picture is not in the library.");
+    if (current.removed) return current;
+    if (current.uploadedBy.email !== context.caller.email && !roleCanRequestArt(context.caller.role)) {
+      throw new ChangeRequestError(403, "Only the person who sent this picture, or an editor, can remove it.");
+    }
+    const next: WorkshopAsset = { ...current, removed: true, revision: current.revision + 1, updatedAt: context.at.toISOString() };
+    if (await context.store.putDocument(context.project, "assets", next, current.revision)) return next;
+  }
+  throw new ChangeRequestError(409, "The library was busy. Try again.");
+}
+
+/**
+ * Reads the art request, lets `change` make the next version (null: nothing to change) and writes
+ * it only over the revision read, retrying when someone else wrote first. With `ifRevision`, a
+ * request someone else changed since the caller read it is refused instead.
+ */
+async function updateArtRequest(
+  context: ArtContext,
+  id: string,
+  ifRevision: number | null,
+  change: (current: ArtRequest) => ArtRequest | null
+): Promise<ArtRequest & { link: string }> {
+  for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt += 1) {
+    const current = await context.store.getDocument<ArtRequest>(context.project, "art-requests", id);
+    if (!current) throw new ChangeRequestError(404, "That art request does not exist.");
+    if (ifRevision !== null && ifRevision !== current.revision) {
+      throw new ChangeRequestError(409, "This art request was changed by someone else. Here is the current version.", { request: withLink(current, context.origin) });
+    }
+    const next = change(current);
+    if (!next) return withLink(current, context.origin);
+    const written: ArtRequest = { ...next, revision: current.revision + 1, updatedAt: context.at.toISOString() };
+    if (await context.store.putDocument(context.project, "art-requests", written, current.revision)) return withLink(written, context.origin);
+  }
+  throw new ChangeRequestError(409, "The art request was busy. Try again.");
+}
+
+function findSlot(request: ArtRequest, slotId: string): ArtSlot {
+  const slot = request.slots.find((item) => item.id === slotId);
+  if (!slot) throw new ChangeRequestError(404, "This art request has no such clip.");
+  return slot;
+}
+
+/** The library: every delivered clip of every art request, then the pictures sent on their own. Newest first. */
+export async function listAssets(store: ChangeStore, project: string) {
+  const [requests, assets] = await Promise.all([
+    store.listDocuments<ArtRequest>(project, "art-requests", MAX_ART_REQUESTS_LISTED),
+    store.listDocuments<WorkshopAsset>(project, "assets", MAX_ASSETS_LISTED)
+  ]);
+  const out: Array<Record<string, unknown>> = [];
+  for (const request of requests) {
+    for (const slot of request.slots || []) {
+      const delivery = slot.delivery;
+      if (!delivery) continue;
+      out.push({
+        id: `art:${request.id}:${slot.id}`,
+        kind: "sprite-sheet",
+        title: slot.label,
+        note: delivery.note,
+        subject: { kind: "animation-set", id: slot.set, name: slot.setLabel },
+        file: delivery.file,
+        sheet: delivery.sheet,
+        preview: delivery.preview,
+        request: { id: request.id, title: request.title },
+        suggest: { set: slot.set, clip: slot.clip },
+        changeRequestId: delivery.changeRequestId,
+        drive: delivery.drive,
+        uploadedBy: delivery.uploadedBy,
+        uploadedAt: delivery.uploadedAt
+      });
+    }
+  }
+  for (const asset of assets) {
+    if (asset.removed) continue;
+    out.push({
+      id: asset.id,
+      kind: asset.kind,
+      title: asset.title,
+      note: asset.note,
+      subject: asset.subject,
+      file: asset.file,
+      sheet: asset.sheet,
+      preview: asset.preview,
+      request: null,
+      suggest: asset.suggest,
+      drive: asset.drive,
+      uploadedBy: asset.uploadedBy,
+      uploadedAt: asset.uploadedAt
+    });
+  }
+  return out
+    .sort((left, right) => String(right.uploadedAt).localeCompare(String(left.uploadedAt)))
+    .slice(0, MAX_ASSETS_LISTED);
+}
+
+function sortArtRequests(requests: ArtRequest[]): ArtRequest[] {
+  return [...requests].sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id));
+}
+
+function withLink<T extends ArtRequest>(request: T, origin: string): T & { link: string } {
+  return { ...request, link: `${origin}/?artRequest=${encodeURIComponent(request.id)}` };
+}
+
+/** The ids of the sprite-sheet targets Workshop has published, so the upload page can say whether sending works yet. */
+async function catalogueTargetIds(store: ChangeStore, project: string) {
+  const catalogue = await store.getCatalogue(project);
+  return catalogue ? catalogue.targets.filter((target) => target.kind === "sprite-sheet").map((target) => target.id) : [];
+}
+
+/** The origin the Cook Book's pages are served from: `TAVERN_PUBLIC_URL`, else the request's own host. */
+export function publicOrigin(headers: IncomingHttpHeaders, configured?: string): string {
+  const fixed = String(configured || process.env.TAVERN_PUBLIC_URL || "").trim().replace(/\/+$/, "");
+  if (/^https?:\/\/[^/\s]+$/.test(fixed)) return fixed;
+  const first = (value: string | string[] | undefined) => String(Array.isArray(value) ? value[0] : value || "").split(",")[0].trim();
+  const host = first(headers["x-forwarded-host"]) || first(headers.host);
+  const proto = first(headers["x-forwarded-proto"]) || (/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host) ? "http" : "https");
+  if (!/^[A-Za-z0-9.-]+(:\d+)?$|^\[::1\](:\d+)?$/.test(host) || (proto !== "http" && proto !== "https")) return "";
+  return `${proto}://${host}`;
+}
+
+function artRequestId(value: unknown): string {
+  const id = typeof value === "string" ? value.trim() : "";
+  if (!ART_REQUEST_ID_PATTERN.test(id)) throw new ChangeRequestError(400, "The art request id is not valid.");
+  return id;
+}
+
+function slotIdValue(value: unknown): string {
+  const id = typeof value === "string" ? value.trim() : "";
+  if (!SLOT_ID_PATTERN.test(id)) throw new ChangeRequestError(400, "The clip id of the art request is not valid.");
+  return id;
+}
+
+export function isValidDocumentId(collection: ChangeDocumentCollection, value: string) {
+  return (collection === "art-requests" ? ART_REQUEST_ID_PATTERN : ASSET_ID_PATTERN).test(value);
 }
 
 // ---------------------------------------------------------------------------------------
